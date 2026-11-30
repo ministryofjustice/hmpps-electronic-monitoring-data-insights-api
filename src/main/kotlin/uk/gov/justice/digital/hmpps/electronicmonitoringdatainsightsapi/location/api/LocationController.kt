@@ -18,6 +18,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.H
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.model.Location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.service.GpsDataRecencyService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.service.LocationService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -35,6 +36,7 @@ class LocationController(
   private val currentUserService: CurrentUserService,
   private val devLocationProvider: ObjectProvider<DevLocationProvider>,
   private val latestGpsPingRepository: LatestGpsPingRepository,
+  private val gpsDataRecencyService: GpsDataRecencyService,
   @Value("\${dev.stub.enabled:false}")
   private val devStubEnabled: Boolean,
 ) {
@@ -73,10 +75,12 @@ class LocationController(
         } ?: false
       }
 
+      val latest = locations.mapNotNull { it.gpsDate }.maxOrNull()
       return ResponseEntity.ok(
         LocationResponse(
           locations = filteredLocations,
-          latestPositionGpsDate = locations.mapNotNull { it.gpsDate }.maxOrNull(),
+          latestPositionGpsDate = latest,
+          dataRecency = gpsDataRecencyService.evaluate(latest),
         ),
       )
     }
@@ -107,14 +111,15 @@ class LocationController(
     return ResponseEntity.ok(
       LocationResponse(
         locations = pagedLocations.locations,
-        latestPositionGpsDate = pagedLocations.latestPositionGpsDate,
+        latestPositionGpsDate = gpsDate,
+        dataRecency = gpsDataRecencyService.evaluate(gpsDate),
       ),
     )
   }
 
   @Operation(
     summary = "Get the latest GPS timestamp",
-    description = "Returns the latest cached GPS timestamp for the supplied CRN, with an empty locations list. Returns 404 when no timestamp is cached.",
+    description = "Returns the latest cached GPS timestamp and GPS data recency status for the supplied CRN, with an empty locations list. Returns 404 when no timestamp is cached.",
   )
   @GetMapping("/latest")
   @PreAuthorize(HAS_VIEW_ROLE)
@@ -124,7 +129,13 @@ class LocationController(
   ): ResponseEntity<LocationResponse> {
     require(crn.isNotBlank()) { "A CRN is required" }
     val gpsDate = latestGpsPingRepository.findGpsDate(crn.trim()) ?: return ResponseEntity.notFound().build()
-    return ResponseEntity.ok(LocationResponse(locations = emptyList(), latestPositionGpsDate = gpsDate))
+    return ResponseEntity.ok(
+      LocationResponse(
+        locations = emptyList(),
+        latestPositionGpsDate = gpsDate,
+        dataRecency = gpsDataRecencyService.evaluate(gpsDate),
+      ),
+    )
   }
 
   @Operation(
