@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
@@ -392,7 +393,30 @@ class PersonControllerTest {
     verifyNoInteractions(personService)
   }
 
-  private fun accessControlledController() = PersonController(
+  @Test
+  fun `exists returns the UI link but prefetch stops when CRN access is denied`() {
+    val crn = "X123456"
+    val controller = accessControlledController(cprEnabled = true)
+    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(emptyList())
+    whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
+    whenever(currentUserService.username()).thenReturn("TEST_USER")
+    whenever(accessControlApiClient.getUserAccess("TEST_USER", crn)).thenReturn(
+      AccessResponse(crn = crn, userExcluded = true, userRestricted = false),
+    )
+
+    val response = controller.existsInEMDI(crn)
+    assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
+    assertThat(response.body?.uri.toString()).isEqualTo("https://example.test/people/$crn/locations")
+    verifyNoInteractions(accessControlApiClient, cprApiClient, personService)
+
+    val lookup = argumentCaptor<() -> Unit>()
+    verify(personSearchCache).prefetch(eq(crn), lookup.capture())
+    assertThatThrownBy { lookup.firstValue.invoke() }.isInstanceOf(AccessDeniedException::class.java)
+    verify(accessControlApiClient).getUserAccess("TEST_USER", crn)
+    verifyNoInteractions(cprApiClient, personService)
+  }
+
+  private fun accessControlledController(cprEnabled: Boolean = false) = PersonController(
     personService = personService,
     probationSearchApiClient = probationSearchApiClient,
     devPersonProvider = devPersonProvider,
@@ -401,7 +425,7 @@ class PersonControllerTest {
     cprApiClient = cprApiClient,
     accessControlApiClient = accessControlApiClient,
     devStubEnabled = false,
-    cprEnabled = false,
+    cprEnabled = cprEnabled,
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,

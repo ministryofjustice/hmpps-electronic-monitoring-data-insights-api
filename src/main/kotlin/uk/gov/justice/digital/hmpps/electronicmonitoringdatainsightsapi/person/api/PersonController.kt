@@ -301,7 +301,11 @@ class PersonController(
 
     return if (exists) {
       if (!useDevStub) {
+        val username = if (accessControlEnabled) currentUserService.username() else null
         personSearchCache.prefetch(crn) {
+          if (username != null && username != "SYSTEM") {
+            checkUserAccess(username, crn)
+          }
           personService.searchPeople(findPerson(crn))
         }
       }
