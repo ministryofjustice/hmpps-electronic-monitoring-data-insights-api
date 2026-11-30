@@ -1,14 +1,29 @@
 package uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.person
 
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ExistsInEMDI
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonSearchCacheRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.repository.TimelineEventsRepository
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 
+@TestPropertySource(properties = ["person-search-cache.enabled=true"])
 class PersonSearchTest : IntegrationTestBase() {
+
+  @Autowired
+  private lateinit var personSearchCacheRepository: PersonSearchCacheRepository
+
+  @Autowired
+  private lateinit var timelineEventsRepository: TimelineEventsRepository
 
   @Test
   fun `Search people returns mapped people`() {
@@ -48,7 +63,7 @@ class PersonSearchTest : IntegrationTestBase() {
     assertThat(person.street).isEqualTo("1 Test Street")
     assertThat(person.orderId).isEqualTo("ORDER123")
 
-    verifyAthenaStartQueryExecutionCount(1)
+    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf("A1234BC", "X234567"))
     webTestClient.get()
       .uri("/people/123456/locations/latest?crn=X234567")
       .headers(setAuthorisation())
@@ -56,7 +71,7 @@ class PersonSearchTest : IntegrationTestBase() {
       .expectStatus().isOk
       .expectBody()
       .jsonPath("$.latestPositionGpsDate").isEqualTo("2026-10-27T12:00:00Z")
-    verifyAthenaStartQueryExecutionCount(1)
+    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf("A1234BC", "X234567"))
   }
 
   @Test
@@ -87,7 +102,10 @@ class PersonSearchTest : IntegrationTestBase() {
   }
 
   @Test
-  fun `Exists endpoint returns the correct URL`() {
+  fun `Exists endpoint returns the correct URL and warms the person search cache`() {
+    personSearchCacheRepository.deleteById("X123456")
+    val startedAt = Instant.now()
+    stubProbationSearch("X123456")
     stubQueryExecution(
       "123",
       1,
@@ -105,5 +123,70 @@ class PersonSearchTest : IntegrationTestBase() {
       .responseBody!!
 
     assertThat(response.uri.toString()).isEqualTo("http://localhost:8081/people/X123456/locations")
+
+    await().atMost(Duration.ofSeconds(10)).untilAsserted {
+      assertThat(personSearchCacheRepository.findById("X123456"))
+        .hasValueSatisfying { entry -> assertThat(entry.personId).isEqualTo("123456") }
+      assertThat(timelineEventsRepository.findAll())
+        .anySatisfy { event ->
+          assertThat(event.crn).isEqualTo("X123456")
+          assertThat(event.eventType).isEqualTo(EventType.POPULATE_SEARCH_PERSON_CACHE)
+          assertThat(event.occurredAt).isAfterOrEqualTo(startedAt)
+          assertThat(event.durationMs).isNotNull().isNotNegative()
+        }
+    }
+
+    assertThat(searchByCrn("X123456").persons.single().personId).isEqualTo("123456")
+    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf("X123456"))
   }
+
+  @Test
+  fun `Direct search refreshes an expired mapping and serves the next request from the cache`() {
+    stubProbationSearch("X654321")
+    stubQueryExecution("456", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
+    personSearchCacheRepository.deleteById("X654321")
+    personSearchCacheRepository.upsert("X654321", "old-id", Instant.now().minus(Duration.ofDays(2)), "[]")
+
+    val response = searchByCrn("X654321")
+    assertThat(response.persons.single().personId).isEqualTo("123456")
+    assertThat(searchByCrn("X654321")).isEqualTo(response)
+    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf("X654321"))
+  }
+
+  @Test
+  fun `Clearing one CRN forces a fresh lookup and blocks an older cache write`() {
+    val crn = "X654322"
+    personSearchCacheRepository.deleteById(crn)
+    val previousLookup = Instant.now().minusSeconds(1)
+    personSearchCacheRepository.upsert(crn, "old-id", previousLookup, "[]")
+    stubProbationSearch(crn)
+    stubQueryExecution("789", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
+
+    webTestClient.delete()
+      .uri("/people/search-cache/$crn")
+      .headers(setAuthorisation(roles = listOf("ROLE_EM_DATA_INSIGHTS__RO")))
+      .exchange()
+      .expectStatus().isForbidden
+    assertThat(personSearchCacheRepository.findById(crn).orElseThrow().personId).isEqualTo("old-id")
+
+    webTestClient.delete()
+      .uri("/people/search-cache/$crn")
+      .headers(setAuthorisation())
+      .exchange()
+      .expectStatus().isNoContent
+
+    assertThat(personSearchCacheRepository.findById(crn).orElseThrow().candidates).isNull()
+    assertThat(personSearchCacheRepository.upsert(crn, "old-id", previousLookup, "[]")).isZero()
+    assertThat(searchByCrn(crn).persons.single().personId).isEqualTo("123456")
+    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf(crn))
+  }
+
+  private fun searchByCrn(crn: String): PersonResponse = webTestClient.get()
+    .uri("/people?deliusId=$crn")
+    .headers(setAuthorisation())
+    .exchange()
+    .expectStatus().isOk
+    .expectBody<PersonResponse>()
+    .returnResult()
+    .responseBody!!
 }

@@ -38,6 +38,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -72,6 +73,9 @@ class PersonControllerTest {
   @Mock
   private lateinit var latestGpsPingRepository: LatestGpsPingRepository
 
+  @Mock
+  private lateinit var personSearchCache: PersonSearchCache
+
   private lateinit var controller: PersonController
 
   @BeforeEach
@@ -88,6 +92,7 @@ class PersonControllerTest {
       cprEnabled = false,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
     )
   }
 
@@ -234,6 +239,7 @@ class PersonControllerTest {
       cprEnabled = true,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
     )
     val pagedPeople = PagedPeople(listOf(Person(personId = "123456")), null)
 
@@ -399,6 +405,7 @@ class PersonControllerTest {
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
+    personSearchCache = personSearchCache,
   )
 
   @Test
@@ -416,6 +423,7 @@ class PersonControllerTest {
       timelineEventsService = timelineEventsService,
       serviceOffline = true,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
     )
 
     listOf("X123456", "X777777").forEach { crn ->
@@ -501,6 +509,7 @@ class PersonControllerTest {
       devStubEnabled = true,
       cprEnabled = false,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
     )
     whenever(devPersonProvider.ifAvailable).thenReturn(mock<DevPersonProvider>())
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
