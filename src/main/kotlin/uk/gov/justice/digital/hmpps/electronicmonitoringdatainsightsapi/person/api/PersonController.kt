@@ -33,6 +33,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.S
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -126,17 +127,33 @@ class PersonController(
       }
       throw exception
     }
-    if (pagedPeople.persons.isNotEmpty() && enrichedPeopleQueryCriteria.person != null) {
-      personService.personMatchScore(enrichedPeopleQueryCriteria.person, pagedPeople.persons.first())
+
+    // At this point all the candidate results are in the pagedPeople object. The list may still contain people
+    // who have been matched in error. This could be because the MONID or one of the common ids have been used
+    // on more than one person in the EM data.
+    // reorder the results so that people with matching postcodes or DOB from CPR
+    // are brought to the top of the list
+
+    val cprPerson = enrichedPeopleQueryCriteria.person
+    val orderedPeople = cprPerson?.let {
+      val dob = it.dateOfBirth
+      val postcodes = it.addresses.mapNotNull { address -> address.postcode.normalisePostcode() }.toSet()
+
+      pagedPeople.persons.sortedByDescending { person ->
+        (dob != null && dob == person.dob?.toString()) || person.postCode.normalisePostcode() in postcodes
+      }
+    } ?: pagedPeople.persons
+
+    val people = orderedPeople.distinctBy(Person::personId)
+    val firstPerson = people.firstOrNull()
+    if (cprPerson != null && firstPerson != null) {
+      personService.personMatchScore(cprPerson, firstPerson)
     }
 
-    // Cache the latest GPS ping for the first person in the list
-    val firstPerson = pagedPeople.persons.firstOrNull()
     val gpsDate = firstPerson?.positionData?.latestPositionGpsDate
     if (crn != null && firstPerson != null && gpsDate != null) {
       latestGpsPingRepository.upsert(crn, firstPerson.personId, gpsDate)
     }
-    val people = pagedPeople.persons.distinctBy(Person::personId)
     recordPersonSearch(startedAt, username, crn, people)
     return ResponseEntity.ok(
       PersonResponse(

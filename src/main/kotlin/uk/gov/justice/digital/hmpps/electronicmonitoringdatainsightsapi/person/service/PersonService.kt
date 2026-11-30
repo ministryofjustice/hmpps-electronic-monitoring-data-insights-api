@@ -29,6 +29,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PersonalDetailsSearchCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
 import java.time.Instant
@@ -382,12 +383,6 @@ class PersonService(
     ?.lowercase(Locale.UK)
     ?.replace(Regex("[^\\p{L}\\s-]"), "")
     ?.replace(Regex("[\\s-]+"), " ")
-    ?.takeIf(String::isNotEmpty)
-
-  private fun String?.normalisePostcode(): String? = this
-    ?.trim()
-    ?.lowercase(Locale.UK)
-    ?.replace(Regex("\\s+"), "")
     ?.takeIf(String::isNotEmpty)
 
   private fun percentage(score: Double): Double = round(score * 10_000) / 100
