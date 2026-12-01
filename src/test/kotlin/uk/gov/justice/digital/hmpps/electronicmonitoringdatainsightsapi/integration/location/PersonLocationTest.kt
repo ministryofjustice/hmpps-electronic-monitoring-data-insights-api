@@ -69,7 +69,7 @@ class PersonLocationTest : IntegrationTestBase() {
   }
 
   @Test
-  fun `GPS cache only updates for newer pings`() {
+  fun `GPS cache replaces the timestamp even for an older ping from the same person`() {
     val crn = "X888888"
     val firstPing = Instant.parse("2026-10-01T12:00:00Z")
     val newerPing = firstPing.plusSeconds(60)
@@ -78,9 +78,33 @@ class PersonLocationTest : IntegrationTestBase() {
     assertThat(latestGpsPingRepository.findGpsDate(crn)).isEqualTo(firstPing)
 
     latestGpsPingRepository.upsert(crn, "123456", newerPing)
-    latestGpsPingRepository.upsert(crn, "123456", newerPing)
-    latestGpsPingRepository.upsert(crn, "123456", firstPing)
     assertThat(latestGpsPingRepository.findGpsDate(crn)).isEqualTo(newerPing)
+
+    latestGpsPingRepository.upsert(crn, "123456", firstPing)
+    assertThat(latestGpsPingRepository.findGpsDate(crn)).isEqualTo(firstPing)
+  }
+
+  @Test
+  fun `GPS cache replaces a previous person with an older ping when the match changes`() {
+    val crn = "X888889"
+    val correctedPersonId = "654321"
+    val correctedPing = Instant.parse("2026-10-01T12:00:00Z")
+
+    latestGpsPingRepository.upsert(crn, "123456", correctedPing.plusSeconds(60))
+    latestGpsPingRepository.upsert(crn, correctedPersonId, correctedPing)
+
+    val cachedPing = latestGpsPingRepository.findById(crn).orElseThrow()
+    assertThat(cachedPing.personId).isEqualTo(correctedPersonId)
+    assertThat(cachedPing.gpsDate).isEqualTo(correctedPing)
+
+    webTestClient.get()
+      .uri("/people/$correctedPersonId/locations/latest?crn=$crn")
+      .headers(setAuthorisation())
+      .exchange()
+      .expectStatus().isOk
+      .expectBody<LocationResponse>()
+      .isEqualTo(LocationResponse(emptyList(), correctedPing))
+    verifyAthenaStartQueryExecutionCount(0)
   }
 
   @Test

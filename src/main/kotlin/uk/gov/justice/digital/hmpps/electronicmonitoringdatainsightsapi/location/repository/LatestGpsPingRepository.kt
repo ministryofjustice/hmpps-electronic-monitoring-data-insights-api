@@ -22,7 +22,6 @@ interface LatestGpsPingRepository : JpaRepository<LatestGpsPingEntity, String> {
       VALUES (:crn, :personId, :gpsDate)
       ON CONFLICT (crn) DO UPDATE
       SET person_id = EXCLUDED.person_id, gps_date = EXCLUDED.gps_date
-      WHERE EXCLUDED.gps_date > latest_gps_ping.gps_date
     """,
     nativeQuery = true,
   )
