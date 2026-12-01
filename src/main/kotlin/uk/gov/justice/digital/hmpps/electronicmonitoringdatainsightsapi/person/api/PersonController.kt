@@ -35,8 +35,8 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.S
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
