@@ -3,6 +3,7 @@ package uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.
 import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import java.time.Instant
 import java.time.LocalDate
+import java.util.Locale
 import kotlin.time.ExperimentalTime
 
 @JsonPropertyOrder(
@@ -41,3 +42,9 @@ constructor(
   val missingDeliusIdsInEM: Boolean
     get() = nomisId == null && pncId == null && deliusId == null
 }
+
+internal fun String?.normalisePostcode(): String? = this
+  ?.trim()
+  ?.lowercase(Locale.UK)
+  ?.replace(Regex("\\s+"), "")
+  ?.takeIf(String::isNotEmpty)

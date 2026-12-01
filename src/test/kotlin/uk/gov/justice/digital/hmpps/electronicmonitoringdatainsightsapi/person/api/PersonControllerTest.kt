@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.security.access.AccessDeniedException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessControlApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddress
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprIdentifiers
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
@@ -37,10 +38,13 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PositionData
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
+import java.time.Instant
+import java.time.LocalDate
 
 @ExtendWith(MockitoExtension::class)
 class PersonControllerTest {
@@ -220,7 +224,7 @@ class PersonControllerTest {
   }
 
   @Test
-  fun `searchPeople should enrich missing ids when requested`() {
+  fun `searchPeople enriches missing ids and prioritises matching candidates`() {
     val crn = "X123456"
     val controller = PersonController(
       personService = personService,
@@ -235,11 +239,17 @@ class PersonControllerTest {
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
     )
-    val pagedPeople = PagedPeople(listOf(Person(personId = "123456")), null)
+    val gpsDate = Instant.parse("2026-11-30T10:00:00Z")
+    val unmatched = Person(personId = "123456")
+    val postcodeMatch = Person(personId = "234567", postCode = "sw1h9aj", positionData = PositionData(true, gpsDate))
+    val dobMatch = Person(personId = "345678", dob = LocalDate.parse("1990-08-21"))
+    val pagedPeople = PagedPeople(listOf(unmatched, postcodeMatch, dobMatch), null)
 
     whenever(currentUserService.username()).thenReturn("TEST_USER")
 
     val cprPerson = CprPerson(
+      dateOfBirth = "1990-08-21",
+      addresses = listOf(CprAddress(postcode = "SW1H 9AJ")),
       identifiers = CprIdentifiers(
         crns = listOf(crn),
         pncs = listOf("2012/0052494Q"),
@@ -270,18 +280,19 @@ class PersonControllerTest {
     )
 
     assertThat(result.statusCode).isEqualTo(HttpStatus.OK)
-    assertThat(result.body).isEqualTo(PersonResponse(pagedPeople.persons, pagedPeople.nextToken))
+    assertThat(result.body).isEqualTo(PersonResponse(listOf(postcodeMatch, dobMatch, unmatched), pagedPeople.nextToken))
     verify(cprApiClient, times(1)).getPersonByCrn(crn)
-    verify(personService).personMatchScore(cprPerson, pagedPeople.persons.first())
+    verify(personService).personMatchScore(cprPerson, postcodeMatch)
+    verify(latestGpsPingRepository).upsert(crn, postcodeMatch.personId, gpsDate)
 
     verify(timelineEventsService).record(
       startedAt = any(),
       userName = eq("TEST_USER"),
       crn = eq(crn),
       eventType = eq(EventType.SEARCH_PERSON_BY_ID),
-      results = eq(1),
+      results = eq(3),
       detail = eq(
-        mapOf("personIds" to listOf("123456")),
+        mapOf("personIds" to listOf("234567", "345678", "123456")),
       ),
     )
   }
