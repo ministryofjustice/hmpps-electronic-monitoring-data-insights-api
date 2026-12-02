@@ -121,6 +121,7 @@ class PersonLocationTest : IntegrationTestBase() {
 
   @Test
   fun `GPS cache replaces a previous person with an older ping when the match changes`() {
+    givenServiceStatus()
     val crn = "X888889"
     val correctedPersonId = "654321"
     val correctedPing = Instant.parse("2026-10-01T12:00:00Z")
@@ -138,7 +139,13 @@ class PersonLocationTest : IntegrationTestBase() {
       .exchange()
       .expectStatus().isOk
       .expectBody<LocationResponse>()
-      .isEqualTo(LocationResponse(emptyList(), correctedPing))
+      .isEqualTo(
+        LocationResponse(
+          locations = emptyList(),
+          latestPositionGpsDate = correctedPing,
+          dataRecency = GpsDataRecency(GpsDataRecencyCode.PERSON_DATA_DELAYED, correctedPing),
+        ),
+      )
     verifyAthenaStartQueryExecutionCount(0)
   }
 
