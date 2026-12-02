@@ -146,6 +146,10 @@ person-match-alert:
   enabled: ${PERSON_MATCH_ALERT_ENABLED:false}
   score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:30}
 
+location:
+  gps-recency:
+    threshold-minutes: 60
+
 slack:
   webhook-url: ${SLACK_WEBHOOK_URL:}
 
