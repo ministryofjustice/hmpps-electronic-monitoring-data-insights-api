@@ -23,6 +23,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.a
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.HAS_VIEW_ROLE
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
@@ -63,6 +64,8 @@ class PersonController(
   private val accessControlEnabled: Boolean = false,
   @Value("\${service.offline:false}")
   private val serviceOffline: Boolean = false,
+  @param:Value("\${person-match-alert.score-reject-threshold:30}")
+  private val scoreRejectThreshold: Double,
 ) {
 
   companion object {
@@ -147,7 +150,12 @@ class PersonController(
     val people = orderedPeople.distinctBy(Person::personId)
     val firstPerson = people.firstOrNull()
     if (cprPerson != null && firstPerson != null) {
-      personService.personMatchScore(cprPerson, firstPerson)
+      val score = personService.personMatchScore(cprPerson, firstPerson)
+      if (score.overallMatchScore <= scoreRejectThreshold) {
+        log.info("Rejecting person match for CPR person ${score.personId} with score ${score.overallMatchScore}")
+        recordPersonSearch(startedAt, username, crn, emptyList())
+        throw PersonMatchException(score.crn)
+      }
     }
 
     val gpsDate = firstPerson?.positionData?.latestPositionGpsDate

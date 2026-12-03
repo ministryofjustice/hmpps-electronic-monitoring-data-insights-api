@@ -35,6 +35,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.e
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
@@ -45,6 +46,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timeline
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
 
 @ExtendWith(MockitoExtension::class)
 class PersonControllerTest {
@@ -92,6 +94,7 @@ class PersonControllerTest {
       cprEnabled = false,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
+      scoreRejectThreshold = 30.0,
     )
   }
 
@@ -238,6 +241,7 @@ class PersonControllerTest {
       cprEnabled = true,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
+      scoreRejectThreshold = 30.0,
     )
     val gpsDate = Instant.parse("2026-11-30T10:00:00Z")
     val unmatched = Person(personId = "123456")
@@ -269,6 +273,23 @@ class PersonControllerTest {
         ),
       ),
     ).thenReturn(pagedPeople)
+
+    val personMatchScoreEntity = PersonMatchScoreEntity(
+      id = UUID.randomUUID(),
+      crn = crn,
+      personId = "123456",
+      exactNameMatch = true,
+      exactPostcodeMatch = true,
+      exactDobMatch = true,
+      nameScore = 100.0,
+      postcodeScore = 100.0,
+      dobScore = 100.0,
+      overallMatchScore = 100.0,
+      createdAt = Instant.now(),
+      postcodeMatchedPreviousAddress = false,
+    )
+
+    whenever(personService.personMatchScore(any(), any())).thenReturn(personMatchScoreEntity)
 
     val result = controller.searchPeople(
       peopleQueryCriteria = PeopleQueryCriteria(
@@ -410,6 +431,7 @@ class PersonControllerTest {
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
+    scoreRejectThreshold = 30.0,
   )
 
   @Test
@@ -427,6 +449,7 @@ class PersonControllerTest {
       timelineEventsService = timelineEventsService,
       serviceOffline = true,
       latestGpsPingRepository = latestGpsPingRepository,
+      scoreRejectThreshold = 30.0,
     )
 
     listOf("X123456", "X777777").forEach { crn ->
@@ -512,6 +535,7 @@ class PersonControllerTest {
       devStubEnabled = true,
       cprEnabled = false,
       latestGpsPingRepository = latestGpsPingRepository,
+      scoreRejectThreshold = 30.0,
     )
     whenever(devPersonProvider.ifAvailable).thenReturn(mock<DevPersonProvider>())
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
