@@ -1,6 +1,6 @@
 package uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception
 
-class PersonMatchException(crn: String) :
+class PersonMatchException(val crn: String) :
   RuntimeException(
     """
     We could not confidently match this person to an Electronic Monitoring record
