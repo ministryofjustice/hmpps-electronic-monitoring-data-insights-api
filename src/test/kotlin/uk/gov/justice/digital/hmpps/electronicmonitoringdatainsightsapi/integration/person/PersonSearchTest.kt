@@ -4,12 +4,17 @@ import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.cache.CacheManager
+import org.springframework.cache.interceptor.SimpleKey
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ExistsInEMDI
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonSearchCacheRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatus
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatusResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.service.ServiceStatusCacheConfig
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.repository.TimelineEventsRepository
 import java.time.Duration
@@ -25,8 +30,18 @@ class PersonSearchTest : IntegrationTestBase() {
   @Autowired
   private lateinit var timelineEventsRepository: TimelineEventsRepository
 
+  @Autowired
+  private lateinit var cacheManager: CacheManager
+
+  private val serviceStatusCache get() = requireNotNull(cacheManager.getCache(ServiceStatusCacheConfig.SERVICE_STATUS_CACHE_NAME))
+
+  private fun givenServiceStatus(vararg statuses: ServiceStatus) {
+    serviceStatusCache.put(SimpleKey.EMPTY, ServiceStatusResponse(statuses = statuses.toList()))
+  }
+
   @Test
   fun `Search people returns mapped people`() {
+    givenServiceStatus()
     stubProbationSearch("X234567")
     stubQueryExecution(
       "123",
