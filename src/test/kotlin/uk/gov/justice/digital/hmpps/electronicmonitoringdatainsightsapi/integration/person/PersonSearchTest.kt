@@ -1,7 +1,11 @@
 package uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.person
 
+import com.github.tomakehurst.wiremock.client.WireMock.get
+import com.github.tomakehurst.wiremock.client.WireMock.okJson
+import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.assertj.core.api.Assertions.assertThat
 import org.awaitility.Awaitility.await
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.cache.CacheManager
@@ -9,6 +13,8 @@ import org.springframework.cache.interceptor.SimpleKey
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.expectBody
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.IntegrationTestBase
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.wiremock.HmppsAuthApiExtension.Companion.hmppsAuth
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ExistsInEMDI
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonSearchCacheRepository
@@ -21,22 +27,26 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
-@TestPropertySource(properties = ["person-search-cache.enabled=true"])
+@TestPropertySource(properties = ["cpr.enabled=true", "person-match-alert.score-reject-threshold=30", "person-search-cache.enabled=true"])
 class PersonSearchTest : IntegrationTestBase() {
 
   @Autowired
-  private lateinit var personSearchCacheRepository: PersonSearchCacheRepository
+  private lateinit var timelineEventsRepository: TimelineEventsRepository
 
   @Autowired
-  private lateinit var timelineEventsRepository: TimelineEventsRepository
+  private lateinit var latestGpsPingRepository: LatestGpsPingRepository
+
+  @Autowired
+  private lateinit var personSearchCacheRepository: PersonSearchCacheRepository
 
   @Autowired
   private lateinit var cacheManager: CacheManager
 
   private val serviceStatusCache get() = requireNotNull(cacheManager.getCache(ServiceStatusCacheConfig.SERVICE_STATUS_CACHE_NAME))
 
-  private fun givenServiceStatus(vararg statuses: ServiceStatus) {
-    serviceStatusCache.put(SimpleKey.EMPTY, ServiceStatusResponse(statuses = statuses.toList()))
+  @BeforeEach
+  fun clearServiceStatusCache() {
+    serviceStatusCache.clear()
   }
 
   @Test
@@ -90,6 +100,51 @@ class PersonSearchTest : IntegrationTestBase() {
   }
 
   @Test
+  fun `Search people rejects a low scoring candidate without caching their latest GPS ping`() {
+    val crn = "X234568"
+    val username = "LOW_SCORE_TEST_USER"
+    stubProbationSearch(crn)
+    hmppsAuth.stubFor(
+      get(urlPathEqualTo("/person/probation/$crn")).willReturn(
+        okJson(
+          """
+          {
+            "firstName": "Amy",
+            "lastName": "White",
+            "dateOfBirth": "1995-06-20",
+            "addresses": [{"postcode": "BT99 9ZZ", "status": {"code": "M"}}],
+            "identifiers": {"crns": ["$crn"], "prisonNumbers": ["A1234BC"]}
+          }
+          """.trimIndent(),
+        ),
+      ),
+    )
+    stubQueryExecution(
+      "123",
+      1,
+      "SUCCEEDED",
+      "athenaResponses/people.search.success.json",
+    )
+
+    webTestClient.get()
+      .uri("/people?deliusId=$crn&enrichIds=true")
+      .headers(setAuthorisation(username = username))
+      .exchange()
+      .expectStatus().isEqualTo(404)
+      .expectBody()
+      .jsonPath("$.userMessage").value<String> {
+        assertThat(it).contains("CRN $crn", "LOW_MATCH_SCORE")
+      }
+
+    verifyAthenaStartQueryExecutionCount(1)
+    val event = timelineEventsRepository.findAll()
+      .single { it.crn == crn && it.userName == username && it.eventType == EventType.SEARCH_PERSON_BY_ID }
+    assertThat(event.results).isEqualTo(0)
+    assertThat(event.detail).isEmpty()
+    assertThat(latestGpsPingRepository.findGpsDate(crn)).isNull()
+  }
+
+  @Test
   fun `Search people returns 404 when no people found`() {
     stubQueryExecution(
       "123",
@@ -121,6 +176,7 @@ class PersonSearchTest : IntegrationTestBase() {
     personSearchCacheRepository.deleteById("X123456")
     val startedAt = Instant.now()
     stubProbationSearch("X123456")
+    stubMatchingCprPerson("X123456")
     stubQueryExecution(
       "123",
       1,
@@ -158,6 +214,7 @@ class PersonSearchTest : IntegrationTestBase() {
   @Test
   fun `Direct search refreshes an expired mapping and serves the next request from the cache`() {
     stubProbationSearch("X654321")
+    stubMatchingCprPerson("X654321")
     stubQueryExecution("456", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
     personSearchCacheRepository.deleteById("X654321")
     personSearchCacheRepository.upsert("X654321", "old-id", Instant.now().minus(Duration.ofDays(2)), "[]")
@@ -168,6 +225,10 @@ class PersonSearchTest : IntegrationTestBase() {
     verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf("X654321"))
   }
 
+  private fun givenServiceStatus(vararg statuses: ServiceStatus) {
+    serviceStatusCache.put(SimpleKey.EMPTY, ServiceStatusResponse(statuses = statuses.toList()))
+  }
+
   @Test
   fun `Clearing one CRN forces a fresh lookup and blocks an older cache write`() {
     val crn = "X654322"
@@ -175,6 +236,7 @@ class PersonSearchTest : IntegrationTestBase() {
     val previousLookup = Instant.now().minusSeconds(1)
     personSearchCacheRepository.upsert(crn, "old-id", previousLookup, "[]")
     stubProbationSearch(crn)
+    stubMatchingCprPerson(crn)
     stubQueryExecution("789", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
 
     webTestClient.delete()
@@ -194,6 +256,24 @@ class PersonSearchTest : IntegrationTestBase() {
     assertThat(personSearchCacheRepository.upsert(crn, "old-id", previousLookup, "[]")).isZero()
     assertThat(searchByCrn(crn).persons.single().personId).isEqualTo("123456")
     verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf(crn))
+  }
+
+  private fun stubMatchingCprPerson(crn: String) {
+    hmppsAuth.stubFor(
+      get(urlPathEqualTo("/person/probation/$crn")).willReturn(
+        okJson(
+          """
+          {
+            "firstName": "John",
+            "lastName": "Smith",
+            "dateOfBirth": "1980-01-15",
+            "addresses": [{"postcode": "SW1A 1AA", "status": {"code": "M"}}],
+            "identifiers": {"crns": ["$crn"]}
+          }
+          """.trimIndent(),
+        ),
+      ),
+    )
   }
 
   private fun searchByCrn(crn: String): PersonResponse = webTestClient.get()
