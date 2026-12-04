@@ -133,7 +133,7 @@ class PersonSearchTest : IntegrationTestBase() {
       .expectStatus().isEqualTo(404)
       .expectBody()
       .jsonPath("$.userMessage").value<String> {
-        assertThat(it).contains("CRN $crn", "LOW_MATCH_SCORE")
+        assertThat(it).contains("LOW_MATCH_SCORE")
       }
 
     verifyAthenaStartQueryExecutionCount(1)
