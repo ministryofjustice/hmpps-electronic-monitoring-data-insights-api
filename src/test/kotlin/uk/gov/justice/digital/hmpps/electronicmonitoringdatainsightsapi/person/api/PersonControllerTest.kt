@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
@@ -44,6 +45,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PositionData
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -81,6 +83,9 @@ class PersonControllerTest {
   @Mock
   private lateinit var latestGpsPingRepository: LatestGpsPingRepository
 
+  @Mock
+  private lateinit var personSearchCache: PersonSearchCache
+
   private lateinit var controller: PersonController
 
   @BeforeEach
@@ -97,6 +102,7 @@ class PersonControllerTest {
       cprEnabled = false,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
       scoreRejectThreshold = 30.0,
     )
   }
@@ -232,6 +238,7 @@ class PersonControllerTest {
   @Test
   fun `searchPeople enriches missing ids and accepts the prioritised candidate just above the threshold`() {
     val crn = "X123456"
+
     val controller = cprEnabledController()
     val gpsDate = Instant.parse("2026-11-30T10:00:00Z")
     val unmatched = Person(personId = "123456")
@@ -367,6 +374,7 @@ class PersonControllerTest {
     cprEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
+    personSearchCache = personSearchCache,
     scoreRejectThreshold = 30.0,
   )
 
@@ -470,7 +478,30 @@ class PersonControllerTest {
     verifyNoInteractions(personService)
   }
 
-  private fun accessControlledController() = PersonController(
+  @Test
+  fun `exists returns the UI link but prefetch stops when CRN access is denied`() {
+    val crn = "X123456"
+    val controller = accessControlledController(cprEnabled = true)
+    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(emptyList())
+    whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
+    whenever(currentUserService.username()).thenReturn("TEST_USER")
+    whenever(accessControlApiClient.getUserAccess("TEST_USER", crn)).thenReturn(
+      AccessResponse(crn = crn, userExcluded = true, userRestricted = false),
+    )
+
+    val response = controller.existsInEMDI(crn)
+    assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
+    assertThat(response.body?.uri.toString()).isEqualTo("https://example.test/people/$crn/locations")
+    verifyNoInteractions(accessControlApiClient, cprApiClient, personService)
+
+    val lookup = argumentCaptor<() -> Unit>()
+    verify(personSearchCache).prefetch(eq(crn), lookup.capture())
+    assertThatThrownBy { lookup.firstValue.invoke() }.isInstanceOf(AccessDeniedException::class.java)
+    verify(accessControlApiClient).getUserAccess("TEST_USER", crn)
+    verifyNoInteractions(cprApiClient, personService)
+  }
+
+  private fun accessControlledController(cprEnabled: Boolean = false) = PersonController(
     personService = personService,
     probationSearchApiClient = probationSearchApiClient,
     devPersonProvider = devPersonProvider,
@@ -479,10 +510,11 @@ class PersonControllerTest {
     cprApiClient = cprApiClient,
     accessControlApiClient = accessControlApiClient,
     devStubEnabled = false,
-    cprEnabled = false,
+    cprEnabled = cprEnabled,
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
+    personSearchCache = personSearchCache,
     scoreRejectThreshold = 30.0,
   )
 
@@ -501,6 +533,7 @@ class PersonControllerTest {
       timelineEventsService = timelineEventsService,
       serviceOffline = true,
       latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
       scoreRejectThreshold = 30.0,
     )
 
@@ -588,6 +621,7 @@ class PersonControllerTest {
       cprEnabled = false,
       latestGpsPingRepository = latestGpsPingRepository,
       scoreRejectThreshold = 30.0,
+      personSearchCache = personSearchCache,
     )
     whenever(devPersonProvider.ifAvailable).thenReturn(mock<DevPersonProvider>())
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")

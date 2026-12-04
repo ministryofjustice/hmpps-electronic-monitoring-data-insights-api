@@ -9,4 +9,6 @@ const val MI_DATA_ROLE = "ROLE_EM_DATA_INSIGHTS__MI"
 // Authority Checks
 const val HAS_VIEW_ROLE = """hasAnyAuthority("$EDIT_ROLE", "$VIEW_ROLE")"""
 
+const val HAS_EDIT_ROLE = """hasAuthority("$EDIT_ROLE")"""
+
 const val HAS_VIEW_MI_DATA = """hasAuthority('$MI_DATA_ROLE')"""
