@@ -140,7 +140,8 @@ person-matching:
 
 person-match-alert:
   enabled: ${PERSON_MATCH_ALERT_ENABLED:false}
-  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:30}
+  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:40}
+  score-reject-threshold: ${PERSON_MATCH_ALERT_SCORE_REJECT_THRESHOLD:30}
 
 location:
   gps-recency:
