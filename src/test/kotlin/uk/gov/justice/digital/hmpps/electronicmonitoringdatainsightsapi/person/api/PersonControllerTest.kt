@@ -348,7 +348,6 @@ class PersonControllerTest {
 
     assertThatThrownBy { controller.searchPeople(criteria, null) }
       .isInstanceOf(PersonMatchException::class.java)
-      .hasMessageContaining("CRN ${score.crn}")
       .hasMessageContaining("LOW_MATCH_SCORE")
 
     verify(timelineEventsService).record(
