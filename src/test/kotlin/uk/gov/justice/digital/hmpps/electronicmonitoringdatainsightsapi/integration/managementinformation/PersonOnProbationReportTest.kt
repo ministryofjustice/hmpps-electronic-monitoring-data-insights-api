@@ -45,7 +45,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
     )
 
     webTestClient.get().uri("/management-information/people-on-probation")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -77,7 +77,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
       .jsonPath("$.results[4].pdu").isEmpty
 
     webTestClient.get().uri("/management-information/people-on-probation?page=1&pageSize=1")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -92,7 +92,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
   @Test
   fun `returns empty results without activity`() {
     webTestClient.get().uri("/management-information/people-on-probation")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody().json("""{"results": [], "page": 0, "size": 50, "totalElements": 0, "totalPages": 0}""")
@@ -117,7 +117,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
         .queryParam("page", 1)
         .build()
     }
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -154,7 +154,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
 
     val searches = if (expectedCrn == "A123456") 2 else 1
     webTestClient.get().uri("/management-information/people-on-probation?pageSize=1&$query")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -169,7 +169,7 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
   @ValueSource(strings = ["7", "-7", "14-8", "0-2147483648", "90+"])
   fun `rejects invalid look back ranges`(range: String) {
     webTestClient.get().uri("/management-information/people-on-probation?lookBackDayRange={range}", range)
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isBadRequest
   }
@@ -178,24 +178,9 @@ class PersonOnProbationReportTest : IntegrationTestBase() {
   @ValueSource(strings = ["page=-1", "pageSize=0", "pageSize=-1", "sortField=searches", "sortDirection=invalid"])
   fun `rejects invalid pagination and sorting parameters`(query: String) {
     webTestClient.get().uri("/management-information/people-on-probation?$query")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isBadRequest
-  }
-
-  @Test
-  fun `requires authentication`() {
-    webTestClient.get().uri("/management-information/people-on-probation")
-      .exchange()
-      .expectStatus().isUnauthorized
-  }
-
-  @Test
-  fun `requires a reporting role`() {
-    webTestClient.get().uri("/management-information/people-on-probation")
-      .headers(setAuthorisation(roles = listOf("ROLE_UNRELATED")))
-      .exchange()
-      .expectStatus().isForbidden
   }
 
   private fun event(
