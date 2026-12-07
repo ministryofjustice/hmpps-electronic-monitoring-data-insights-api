@@ -1,6 +1,6 @@
 plugins {
   val kotlinVersion = "2.4.21"
-  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.0.15"
+  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.2"
   id("io.gatling.gradle") version "3.16.1"
   kotlin("plugin.spring") version kotlinVersion
   kotlin("plugin.serialization") version kotlinVersion
