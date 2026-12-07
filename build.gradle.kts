@@ -45,9 +45,6 @@ dependencies {
   implementation("software.amazon.awssdk:ssooidc")
   implementation("software.amazon.awssdk:sts")
 
-  implementation(platform("software.amazon.awssdk:bom:$athenaVersion"))
-  implementation("software.amazon.awssdk:athena")
-
   implementation("org.springframework.boot:spring-boot-starter-jdbc")
   implementation("org.springframework.boot:spring-boot-starter-flyway")
   implementation("org.flywaydb:flyway-core")

@@ -131,6 +131,10 @@ probation-integration:
 access-control:
   enabled: ${ACCESS_CONTROL_ENABLED:false}
 
+person-search-cache:
+  enabled: ${PERSON_SEARCH_CACHE_ENABLED:false}
+  reset-hour: ${PERSON_SEARCH_CACHE_RESET_HOUR:7}
+
 person-matching:
   name-weight: ${PERSON_MATCHING_NAME_WEIGHT:0.4}
   postcode-weight: ${PERSON_MATCHING_POSTCODE_WEIGHT:0.3}
@@ -140,7 +144,12 @@ person-matching:
 
 person-match-alert:
   enabled: ${PERSON_MATCH_ALERT_ENABLED:false}
-  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:30}
+  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:40}
+  score-reject-threshold: ${PERSON_MATCH_ALERT_SCORE_REJECT_THRESHOLD:30}
+
+location:
+  gps-recency:
+    threshold-minutes: 60
 
 slack:
   webhook-url: ${SLACK_WEBHOOK_URL:}

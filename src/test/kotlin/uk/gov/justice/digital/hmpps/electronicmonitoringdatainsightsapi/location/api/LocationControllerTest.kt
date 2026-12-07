@@ -16,6 +16,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.s
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.model.Location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.model.PagedLocations
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.service.GpsDataRecencyService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.service.LocationService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -39,6 +40,9 @@ class LocationControllerTest {
   @Mock
   private lateinit var currentUserService: CurrentUserService
 
+  @Mock
+  private lateinit var gpsDataRecencyService: GpsDataRecencyService
+
   private lateinit var locationController: LocationController
 
   @BeforeEach
@@ -50,6 +54,7 @@ class LocationControllerTest {
       currentUserService = currentUserService,
       devLocationProvider = devLocationProvider,
       devStubEnabled = false,
+      gpsDataRecencyService = gpsDataRecencyService,
     )
   }
 

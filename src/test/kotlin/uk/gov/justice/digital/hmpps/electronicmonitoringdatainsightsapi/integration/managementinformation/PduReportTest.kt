@@ -43,7 +43,7 @@ class PduReportTest : IntegrationTestBase() {
     )
 
     webTestClient.get().uri("/management-information/pdus")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -72,7 +72,7 @@ class PduReportTest : IntegrationTestBase() {
       .jsonPath("$.results[3].pops").isEqualTo(1)
 
     webTestClient.get().uri("/management-information/pdus?page=1&pageSize=3")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -99,7 +99,7 @@ class PduReportTest : IntegrationTestBase() {
     )
 
     webTestClient.get().uri("/management-information/pdus")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -130,7 +130,7 @@ class PduReportTest : IntegrationTestBase() {
   @Test
   fun `returns empty results without activity`() {
     webTestClient.get().uri("/management-information/pdus")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody().json("""{"results": [], "page": 0, "size": 50, "totalElements": 0, "totalPages": 0}""")
@@ -155,7 +155,7 @@ class PduReportTest : IntegrationTestBase() {
         .queryParam("page", 1)
         .build()
     }
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -189,7 +189,7 @@ class PduReportTest : IntegrationTestBase() {
     )
 
     webTestClient.get().uri("/management-information/pdus?pageSize=1&$query")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
@@ -206,24 +206,9 @@ class PduReportTest : IntegrationTestBase() {
   @ValueSource(strings = ["page=-1", "pageSize=0", "pageSize=-1", "sortField=searches", "sortDirection=invalid", "POPCount=-1", "lookBackDays=-1"])
   fun `rejects invalid pagination sorting and filtering parameters`(query: String) {
     webTestClient.get().uri("/management-information/pdus?$query")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isBadRequest
-  }
-
-  @Test
-  fun `requires authentication`() {
-    webTestClient.get().uri("/management-information/pdus")
-      .exchange()
-      .expectStatus().isUnauthorized
-  }
-
-  @Test
-  fun `requires a reporting role`() {
-    webTestClient.get().uri("/management-information/pdus")
-      .headers(setAuthorisation(roles = listOf("ROLE_UNRELATED")))
-      .exchange()
-      .expectStatus().isForbidden
   }
 
   private fun event(

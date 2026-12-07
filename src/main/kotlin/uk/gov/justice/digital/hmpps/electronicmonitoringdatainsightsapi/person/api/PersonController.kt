@@ -11,6 +11,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -22,7 +23,9 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.a
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiClient
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.HAS_EDIT_ROLE
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.HAS_VIEW_ROLE
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
@@ -34,6 +37,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -55,6 +59,7 @@ class PersonController(
   private val accessControlApiClient: AccessControlApiClient,
   private val timelineEventsService: TimelineEventsService,
   private val latestGpsPingRepository: LatestGpsPingRepository,
+  private val personSearchCache: PersonSearchCache,
   @Value("\${dev.stub.enabled:false}")
   private val devStubEnabled: Boolean,
   @Value("\${cpr.enabled:false}")
@@ -63,6 +68,8 @@ class PersonController(
   private val accessControlEnabled: Boolean = false,
   @Value("\${service.offline:false}")
   private val serviceOffline: Boolean = false,
+  @param:Value("\${person-match-alert.score-reject-threshold:30}")
+  private val scoreRejectThreshold: Double,
 ) {
 
   companion object {
@@ -147,7 +154,12 @@ class PersonController(
     val people = orderedPeople.distinctBy(Person::personId)
     val firstPerson = people.firstOrNull()
     if (cprPerson != null && firstPerson != null) {
-      personService.personMatchScore(cprPerson, firstPerson)
+      val score = personService.personMatchScore(cprPerson, firstPerson)
+      if (score.overallMatchScore <= scoreRejectThreshold) {
+        log.info("Rejecting person match for CPR person ${score.personId} with score ${score.overallMatchScore}")
+        recordPersonSearch(startedAt, username, crn, emptyList())
+        throw PersonMatchException(score.crn)
+      }
     }
 
     val gpsDate = firstPerson?.positionData?.latestPositionGpsDate
@@ -304,11 +316,8 @@ class PersonController(
 
     val provider = devPersonProvider.ifAvailable
 
-    val exists = if (
-      devStubEnabled &&
-      crn in DEV_CRNS &&
-      provider != null
-    ) {
+    val useDevStub = devStubEnabled && crn in DEV_CRNS && provider != null
+    val exists = if (useDevStub) {
       log.info("Using hardcoded dev person in existsInEMDI endpoint")
       true
     } else {
@@ -316,6 +325,15 @@ class PersonController(
     }
 
     return if (exists) {
+      if (!useDevStub) {
+        val username = if (accessControlEnabled) currentUserService.username() else null
+        personSearchCache.prefetch(crn) {
+          if (username != null && username != "SYSTEM") {
+            checkUserAccess(username, crn)
+          }
+          personService.searchPeople(findPerson(crn))
+        }
+      }
       ResponseEntity.ok(
         ExistsInEMDI(
           URI("${serviceProperties.uiBaseUrl}/people/$crn/locations"),
@@ -326,10 +344,27 @@ class PersonController(
     }
   }
 
-  private fun personInPilotArea(crn: String): Boolean {
+  @PreAuthorize(HAS_EDIT_ROLE)
+  @Operation(summary = "Clear the person search cache for a CRN")
+  @DeleteMapping("/search-cache/{crn}")
+  fun clearPersonSearchCache(@PathVariable crn: String): ResponseEntity<Void> {
+    validateCrn(crn)
+    val username = currentUserService.username()
+    if (accessControlEnabled && username != "SYSTEM") {
+      checkUserAccess(username, crn)
+    }
+    personSearchCache.clear(crn)
+    return ResponseEntity.noContent().build()
+  }
+
+  private fun validateCrn(crn: String) {
     require(CRN_PATTERN.matches(crn)) {
       "The CRN provided ($crn) must be one uppercase letter followed by six digits"
     }
+  }
+
+  private fun personInPilotArea(crn: String): Boolean {
+    validateCrn(crn)
 
     val pilotAreas = serviceProperties.deliusResponsibleOrganisations
       .map(String::trim)
@@ -366,9 +401,7 @@ class PersonController(
   }
 
   private fun findPerson(crn: String): PeopleQueryCriteria {
-    require(CRN_PATTERN.matches(crn)) {
-      "The CRN provided ($crn) must be one uppercase letter followed by six digits"
-    }
+    validateCrn(crn)
 
     if (!cprEnabled) {
       return PeopleQueryCriteria(deliusId = crn)

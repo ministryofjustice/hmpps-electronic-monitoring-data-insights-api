@@ -37,6 +37,7 @@ class PersonServiceTest {
     PersonMatchingProperties(),
     personMatchAlertService,
     AwsProperties(region = Region.EU_WEST_2),
+    mockk(),
   )
 
   @BeforeEach

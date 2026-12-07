@@ -19,6 +19,8 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.WebTestClient
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.EDIT_ROLE
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.MI_DATA_ROLE
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.wiremock.AwsApiExtension
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.wiremock.AwsApiExtension.Companion.awsMockServer
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.wiremock.HmppsAuthApiExtension
@@ -50,9 +52,13 @@ abstract class IntegrationTestBase {
 
   internal fun setAuthorisation(
     username: String? = "AUTH_ADM",
-    roles: List<String> = listOf("ROLE_EM_DATA_INSIGHTS__RW"),
+    roles: List<String> = listOf(EDIT_ROLE),
     scopes: List<String> = listOf("read"),
   ): (HttpHeaders) -> Unit = jwtAuthHelper.setAuthorisationHeader(username = username, scope = scopes, roles = roles)
+
+  internal fun setMiAuthorisation(
+    username: String? = "AUTH_ADM",
+  ): (HttpHeaders) -> Unit = setAuthorisation(username = username, roles = listOf(MI_DATA_ROLE))
 
   protected fun stubPingWithResponse(status: Int) {
     hmppsAuth.stubHealthPing(status)

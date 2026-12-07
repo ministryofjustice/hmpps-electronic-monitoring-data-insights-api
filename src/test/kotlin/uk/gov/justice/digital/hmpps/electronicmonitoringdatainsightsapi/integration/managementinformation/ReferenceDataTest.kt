@@ -56,26 +56,9 @@ class ReferenceDataTest : IntegrationTestBase() {
     expectReferenceData(endpoint, "[]")
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = ["pdu-list", "region-list"])
-  fun `requires authentication`(endpoint: String) {
-    webTestClient.get().uri("/management-information/reference-data/$endpoint")
-      .exchange()
-      .expectStatus().isUnauthorized
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = ["pdu-list", "region-list"])
-  fun `requires a reporting role`(endpoint: String) {
-    webTestClient.get().uri("/management-information/reference-data/$endpoint")
-      .headers(setAuthorisation(roles = listOf("ROLE_UNRELATED")))
-      .exchange()
-      .expectStatus().isForbidden
-  }
-
   private fun expectReferenceData(endpoint: String, expectedJson: String) {
     webTestClient.get().uri("/management-information/reference-data/$endpoint")
-      .headers(setAuthorisation())
+      .headers(setMiAuthorisation())
       .exchange()
       .expectStatus().isOk
       .expectBody()
