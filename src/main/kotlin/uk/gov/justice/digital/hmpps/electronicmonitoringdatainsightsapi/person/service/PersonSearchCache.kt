@@ -43,7 +43,7 @@ class PersonSearchCache(
 
     try {
       worker.populate {
-        if (read(crn, cutoff(Instant.now())) == null) search()
+        if (shouldPrefetch(crn)) search()
       }.whenComplete { _, exception ->
         pending.remove(crn)
         if (exception != null) {
@@ -67,6 +67,13 @@ class PersonSearchCache(
     var results: Int? = null
     try {
       val candidates = lookup()
+      if (candidates.isEmpty()) {
+        // An empty candidate list records a confirmed miss for prefetch only.
+        results = 0
+        if (lookupAt >= cutoff(Instant.now())) {
+          cached = write(crn, null, lookupAt, candidates)
+        }
+      }
       val people = filter(candidates)
       val personId = people.persons.firstOrNull()?.personId
       if (personId != null && lookupAt >= cutoff(Instant.now())) {
@@ -90,6 +97,13 @@ class PersonSearchCache(
     }
   }
 
+  private fun shouldPrefetch(crn: String): Boolean = try {
+    !repository.hasConfirmedNoMatchOrFreshMatch(crn, cutoff(Instant.now()))
+  } catch (exception: Exception) {
+    log.warn(exception) { "Could not check person search cache for CRN $crn" }
+    true
+  }
+
   private fun read(crn: String, cutoff: Instant): List<Person>? = try {
     repository.findCandidates(crn, cutoff)
       ?.let { mapper.readValue(it, Array<Person>::class.java).toList() }
@@ -98,7 +112,7 @@ class PersonSearchCache(
     null
   }
 
-  private fun write(crn: String, personId: String, lookupAt: Instant, candidates: List<Person>): Boolean = try {
+  private fun write(crn: String, personId: String?, lookupAt: Instant, candidates: List<Person>): Boolean = try {
     repository.upsert(crn, personId, lookupAt, mapper.writeValueAsString(candidates)) > 0
   } catch (exception: Exception) {
     log.warn(exception) { "Could not write person search cache for CRN $crn" }

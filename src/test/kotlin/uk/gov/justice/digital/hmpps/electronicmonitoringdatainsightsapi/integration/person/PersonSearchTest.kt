@@ -258,6 +258,33 @@ class PersonSearchTest : IntegrationTestBase() {
     verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf(crn))
   }
 
+  @Test
+  fun `A confirmed miss still suppresses prefetch after the daily cutoff and a direct search can replace it`() {
+    val crn = "X654324"
+    personSearchCacheRepository.deleteById(crn)
+    stubProbationSearch(crn)
+    stubMatchingCprPerson(crn)
+    stubQueryExecution("901", 1, "SUCCEEDED", "athenaResponses/people.search.empty.json")
+
+    webTestClient.get()
+      .uri("/people?deliusId=$crn")
+      .headers(setAuthorisation())
+      .exchange()
+      .expectStatus().isNotFound
+      .expectBody()
+      .jsonPath("$.code").isEqualTo("PERSON_NOT_FOUND")
+
+    val miss = personSearchCacheRepository.findById(crn).orElseThrow()
+    assertThat(miss.personId).isNull()
+    val nextCutoff = miss.cachedAt.plusSeconds(1)
+    assertThat(personSearchCacheRepository.hasConfirmedNoMatchOrFreshMatch(crn, nextCutoff)).isTrue()
+    assertThat(personSearchCacheRepository.findCandidates(crn, Instant.EPOCH)).isNull()
+
+    stubQueryExecution("902", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
+    assertThat(searchByCrn(crn).persons.single().personId).isEqualTo("123456")
+    assertThat(personSearchCacheRepository.findById(crn).orElseThrow().personId).isEqualTo("123456")
+  }
+
   private fun stubMatchingCprPerson(crn: String) {
     hmppsAuth.stubFor(
       get(urlPathEqualTo("/person/probation/$crn")).willReturn(
