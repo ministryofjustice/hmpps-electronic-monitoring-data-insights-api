@@ -11,7 +11,7 @@ configurations {
   testImplementation { exclude(group = "org.junit.vintage") }
 }
 
-val springdocOpenapiVersion = "3.2.1"
+val springdocOpenapiVersion = "3.2.0"
 val hmppsKotlinSpringBootStarterVersion = "3.1.0"
 val kotlinLoggingVersion = "3.0.5"
 val commonsTextVersion = "1.15.0"
