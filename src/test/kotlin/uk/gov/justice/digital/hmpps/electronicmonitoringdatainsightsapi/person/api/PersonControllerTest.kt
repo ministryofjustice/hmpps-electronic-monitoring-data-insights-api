@@ -5,9 +5,12 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
@@ -19,6 +22,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.security.access.AccessDeniedException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessControlApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddress
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprIdentifiers
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
@@ -28,18 +32,26 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.p
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchOffender
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PositionData
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
 
 @ExtendWith(MockitoExtension::class)
 class PersonControllerTest {
@@ -68,6 +80,12 @@ class PersonControllerTest {
   @Mock
   private lateinit var timelineEventsService: TimelineEventsService
 
+  @Mock
+  private lateinit var latestGpsPingRepository: LatestGpsPingRepository
+
+  @Mock
+  private lateinit var personSearchCache: PersonSearchCache
+
   private lateinit var controller: PersonController
 
   @BeforeEach
@@ -83,6 +101,9 @@ class PersonControllerTest {
       devStubEnabled = false,
       cprEnabled = false,
       timelineEventsService = timelineEventsService,
+      latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
+      scoreRejectThreshold = 30.0,
     )
   }
 
@@ -215,25 +236,21 @@ class PersonControllerTest {
   }
 
   @Test
-  fun `searchPeople should enrich missing ids when requested`() {
+  fun `searchPeople enriches missing ids and accepts the prioritised candidate just above the threshold`() {
     val crn = "X123456"
-    val controller = PersonController(
-      personService = personService,
-      probationSearchApiClient = probationSearchApiClient,
-      devPersonProvider = devPersonProvider,
-      currentUserService = currentUserService,
-      serviceProperties = serviceProperties,
-      cprApiClient = cprApiClient,
-      accessControlApiClient = accessControlApiClient,
-      devStubEnabled = false,
-      cprEnabled = true,
-      timelineEventsService = timelineEventsService,
-    )
-    val pagedPeople = PagedPeople(listOf(Person(personId = "123456")), null)
+
+    val controller = cprEnabledController()
+    val gpsDate = Instant.parse("2026-11-30T10:00:00Z")
+    val unmatched = Person(personId = "123456")
+    val postcodeMatch = Person(personId = "234567", postCode = "sw1h9aj", positionData = PositionData(true, gpsDate))
+    val dobMatch = Person(personId = "345678", dob = LocalDate.parse("1990-08-21"))
+    val pagedPeople = PagedPeople(listOf(unmatched, postcodeMatch, dobMatch), null)
 
     whenever(currentUserService.username()).thenReturn("TEST_USER")
 
     val cprPerson = CprPerson(
+      dateOfBirth = "1990-08-21",
+      addresses = listOf(CprAddress(postcode = "SW1H 9AJ")),
       identifiers = CprIdentifiers(
         crns = listOf(crn),
         pncs = listOf("2012/0052494Q"),
@@ -254,6 +271,23 @@ class PersonControllerTest {
       ),
     ).thenReturn(pagedPeople)
 
+    val personMatchScoreEntity = PersonMatchScoreEntity(
+      id = UUID.randomUUID(),
+      crn = crn,
+      personId = postcodeMatch.personId!!,
+      exactNameMatch = true,
+      exactPostcodeMatch = true,
+      exactDobMatch = true,
+      nameScore = 100.0,
+      postcodeScore = 100.0,
+      dobScore = 100.0,
+      overallMatchScore = 30.01,
+      createdAt = Instant.now(),
+      postcodeMatchedPreviousAddress = false,
+    )
+
+    whenever(personService.personMatchScore(cprPerson, postcodeMatch)).thenReturn(personMatchScoreEntity)
+
     val result = controller.searchPeople(
       peopleQueryCriteria = PeopleQueryCriteria(
         deliusId = crn,
@@ -264,21 +298,84 @@ class PersonControllerTest {
     )
 
     assertThat(result.statusCode).isEqualTo(HttpStatus.OK)
-    assertThat(result.body).isEqualTo(PersonResponse(pagedPeople.persons, pagedPeople.nextToken))
+    assertThat(result.body).isEqualTo(PersonResponse(listOf(postcodeMatch, dobMatch, unmatched), pagedPeople.nextToken))
     verify(cprApiClient, times(1)).getPersonByCrn(crn)
-    verify(personService).personMatchScore(cprPerson, pagedPeople.persons.first())
+    verify(personService).personMatchScore(cprPerson, postcodeMatch)
+    verify(latestGpsPingRepository).upsert(crn, postcodeMatch.personId, gpsDate)
 
     verify(timelineEventsService).record(
       startedAt = any(),
       userName = eq("TEST_USER"),
       crn = eq(crn),
       eventType = eq(EventType.SEARCH_PERSON_BY_ID),
-      results = eq(1),
+      results = eq(3),
       detail = eq(
-        mapOf("personIds" to listOf("123456")),
+        mapOf("personIds" to listOf("234567", "345678", "123456")),
       ),
     )
   }
+
+  @ParameterizedTest
+  @ValueSource(doubles = [29.99, 30.0])
+  fun `searchPeople rejects scores at or below the threshold`(overallMatchScore: Double) {
+    val crn = "X123456"
+    val controller = cprEnabledController()
+    val criteria = PeopleQueryCriteria(deliusId = crn, enrichIds = true)
+    val cprPerson = CprPerson(identifiers = CprIdentifiers(crns = listOf(crn)))
+    val person = Person(
+      personId = "123456",
+      positionData = PositionData(true, Instant.parse("2026-11-30T10:00:00Z")),
+    )
+    val score = PersonMatchScoreEntity(
+      id = UUID.randomUUID(),
+      crn = crn,
+      personId = person.personId!!,
+      exactNameMatch = false,
+      exactPostcodeMatch = false,
+      exactDobMatch = false,
+      nameScore = overallMatchScore,
+      postcodeScore = 0.0,
+      dobScore = 0.0,
+      overallMatchScore = overallMatchScore,
+      createdAt = Instant.now(),
+      postcodeMatchedPreviousAddress = false,
+    )
+
+    whenever(currentUserService.username()).thenReturn("TEST_USER")
+    whenever(cprApiClient.getPersonByCrn(crn)).thenReturn(cprPerson)
+    whenever(personService.searchPeople(criteria.copy(person = cprPerson))).thenReturn(PagedPeople(listOf(person), null))
+    whenever(personService.personMatchScore(cprPerson, person)).thenReturn(score)
+
+    assertThatThrownBy { controller.searchPeople(criteria, null) }
+      .isInstanceOf(PersonMatchException::class.java)
+      .hasMessageContaining("LOW_MATCH_SCORE")
+
+    verify(timelineEventsService).record(
+      startedAt = any(),
+      userName = eq("TEST_USER"),
+      crn = eq(crn),
+      eventType = eq(EventType.SEARCH_PERSON_BY_ID),
+      results = eq(0),
+      detail = eq(emptyMap()),
+    )
+    verifyNoInteractions(latestGpsPingRepository)
+  }
+
+  private fun cprEnabledController() = PersonController(
+    personService = personService,
+    probationSearchApiClient = probationSearchApiClient,
+    devPersonProvider = devPersonProvider,
+    currentUserService = currentUserService,
+    serviceProperties = serviceProperties,
+    cprApiClient = cprApiClient,
+    accessControlApiClient = accessControlApiClient,
+    devStubEnabled = false,
+    cprEnabled = true,
+    timelineEventsService = timelineEventsService,
+    latestGpsPingRepository = latestGpsPingRepository,
+    personSearchCache = personSearchCache,
+    scoreRejectThreshold = 30.0,
+  )
 
   @Test
   fun `searchPeople should not enrich ids when not requested`() {
@@ -380,7 +477,30 @@ class PersonControllerTest {
     verifyNoInteractions(personService)
   }
 
-  private fun accessControlledController() = PersonController(
+  @Test
+  fun `exists returns the UI link but prefetch stops when CRN access is denied`() {
+    val crn = "X123456"
+    val controller = accessControlledController(cprEnabled = true)
+    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(emptyList())
+    whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
+    whenever(currentUserService.username()).thenReturn("TEST_USER")
+    whenever(accessControlApiClient.getUserAccess("TEST_USER", crn)).thenReturn(
+      AccessResponse(crn = crn, userExcluded = true, userRestricted = false),
+    )
+
+    val response = controller.existsInEMDI(crn)
+    assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
+    assertThat(response.body?.uri.toString()).isEqualTo("https://example.test/people/$crn/locations")
+    verifyNoInteractions(accessControlApiClient, cprApiClient, personService)
+
+    val lookup = argumentCaptor<() -> Unit>()
+    verify(personSearchCache).prefetch(eq(crn), lookup.capture())
+    assertThatThrownBy { lookup.firstValue.invoke() }.isInstanceOf(AccessDeniedException::class.java)
+    verify(accessControlApiClient).getUserAccess("TEST_USER", crn)
+    verifyNoInteractions(cprApiClient, personService)
+  }
+
+  private fun accessControlledController(cprEnabled: Boolean = false) = PersonController(
     personService = personService,
     probationSearchApiClient = probationSearchApiClient,
     devPersonProvider = devPersonProvider,
@@ -389,9 +509,12 @@ class PersonControllerTest {
     cprApiClient = cprApiClient,
     accessControlApiClient = accessControlApiClient,
     devStubEnabled = false,
-    cprEnabled = false,
+    cprEnabled = cprEnabled,
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
+    latestGpsPingRepository = latestGpsPingRepository,
+    personSearchCache = personSearchCache,
+    scoreRejectThreshold = 30.0,
   )
 
   @Test
@@ -408,6 +531,9 @@ class PersonControllerTest {
       cprEnabled = true,
       timelineEventsService = timelineEventsService,
       serviceOffline = true,
+      latestGpsPingRepository = latestGpsPingRepository,
+      personSearchCache = personSearchCache,
+      scoreRejectThreshold = 30.0,
     )
 
     listOf("X123456", "X777777").forEach { crn ->
@@ -492,6 +618,9 @@ class PersonControllerTest {
       timelineEventsService = timelineEventsService,
       devStubEnabled = true,
       cprEnabled = false,
+      latestGpsPingRepository = latestGpsPingRepository,
+      scoreRejectThreshold = 30.0,
+      personSearchCache = personSearchCache,
     )
     whenever(devPersonProvider.ifAvailable).thenReturn(mock<DevPersonProvider>())
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")

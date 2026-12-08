@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.resource.NoResourceFoundException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
@@ -50,6 +51,19 @@ class ElectronicMonitoringDataInsightsApiExceptionHandler {
         e.message,
         e.message,
         metadata = mapOf("isMonitored" to e.isMonitored),
+      ),
+    )
+
+  @ExceptionHandler(PersonMatchException::class)
+  fun handlePersonMatchException(e: PersonMatchException): ResponseEntity<PersonSearchErrorResponse> = ResponseEntity
+    .status(NOT_FOUND)
+    .body(
+      PersonSearchErrorResponse(
+        NOT_FOUND.value(),
+        "LOW_MATCH_SCORE",
+        e.message,
+        e.message,
+        metadata = mapOf("crn" to e.crn),
       ),
     )
 

@@ -21,6 +21,7 @@ generic-service:
     PROBATION_INTEGRATION_ENABLED: "true"
     PROBATION_INTEGRATION_API_URL: "https://emdi-and-delius-dev.hmpps.service.justice.gov.uk"
     PROBATION_SEARCH_ENABLED: "true"
+    PERSON_SEARCH_CACHE_ENABLED: "true"
     ACCESS_CONTROL_API_URL: "https://probation-access-control-dev.hmpps.service.justice.gov.uk"
     ACCESS_CONTROL_ENABLED: "true"
     UI_SERVICE_BASE_URL: "https://electronic-monitoring-data-insights-ui-dev.hmpps.service.justice.gov.uk"

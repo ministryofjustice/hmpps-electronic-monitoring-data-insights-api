@@ -29,6 +29,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PersonalDetailsSearchCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
 import java.time.Instant
@@ -47,6 +48,7 @@ class PersonService(
   private val personMatchingProperties: PersonMatchingProperties,
   private val personMatchAlertService: PersonMatchAlertService,
   awsProperties: AwsProperties,
+  private val personSearchCache: PersonSearchCache,
 ) {
 
   private val responsibleOrganisations = awsProperties.athena.responsibleOrganisations
@@ -55,7 +57,29 @@ class PersonService(
     .toSet()
 
   fun searchPeople(personsQueryCriteria: PeopleQueryCriteria, nextToken: String? = null): PagedPeople {
-    val latestPeople = latestRecords(fetchAllPeople(personsQueryCriteria, nextToken))
+    val crn = personsQueryCriteria.cacheableCrn()?.takeIf { nextToken == null }
+    if (crn == null) return filterSearchResults(latestRecords(fetchAllPeople(personsQueryCriteria, nextToken)))
+
+    return personSearchCache.search(crn, ::filterSearchResults) {
+      latestRecords(fetchAllPeople(personsQueryCriteria, nextToken))
+    }
+  }
+
+  // Explicit identifier overrides must retain their own search semantics.
+  private fun PeopleQueryCriteria.cacheableCrn(): String? {
+    val crn = deliusId?.trim()?.takeIf { it.matches(Regex("[A-Z][0-9]{6}")) } ?: return null
+    val identifiers = person?.identifiers
+    val defaultCriteria = PeopleQueryCriteria(
+      deliusId = deliusId,
+      nomisId = identifiers?.prisonNumbers?.firstOrNull(),
+      pncId = identifiers?.pncs?.firstOrNull(),
+      orderIds = identifiers?.otherIdentifiers.orEmpty().filter { it.startsWith("MON") },
+      person = person,
+    )
+    return crn.takeIf { this == defaultCriteria }
+  }
+
+  private fun filterSearchResults(latestPeople: List<Person>): PagedPeople {
     // if no person found at all -> return.
     if (latestPeople.isEmpty()) throw PersonNotFoundException()
     // filter on enforceable condition
@@ -382,12 +406,6 @@ class PersonService(
     ?.lowercase(Locale.UK)
     ?.replace(Regex("[^\\p{L}\\s-]"), "")
     ?.replace(Regex("[\\s-]+"), " ")
-    ?.takeIf(String::isNotEmpty)
-
-  private fun String?.normalisePostcode(): String? = this
-    ?.trim()
-    ?.lowercase(Locale.UK)
-    ?.replace(Regex("\\s+"), "")
     ?.takeIf(String::isNotEmpty)
 
   private fun percentage(score: Double): Double = round(score * 10_000) / 100

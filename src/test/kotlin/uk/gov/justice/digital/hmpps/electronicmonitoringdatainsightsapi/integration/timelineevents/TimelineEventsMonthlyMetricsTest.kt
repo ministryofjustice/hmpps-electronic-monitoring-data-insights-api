@@ -27,7 +27,8 @@ class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
       listOf(
         event("USER_1", "London", "2026-08-31T23:00:00Z"),
         event("USER_1", "London"),
-        event("USER_2", "London"),
+        event("USER_2", "London", eventType = EventType.VIEW_PERSON_LOCATIONS),
+        event("CACHE_ONLY", "London", eventType = EventType.POPULATE_SEARCH_PERSON_CACHE),
         event("USER_1", " Wales, London, Scotland "),
         event("OUTSIDE", "Scotland"),
         event("SYS", "London", "2026-09-30T22:59:59Z"),
@@ -50,7 +51,7 @@ class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
       .jsonPath("$.statistics.pops").isEqualTo(1)
       .jsonPath("$.statistics.averageLoadDurationMs").isEqualTo(1000.0)
       .jsonPath("$.statistics.averagePersonLoadDurationMs").isEqualTo(1000.0)
-      .jsonPath("$.statistics.averageLocationLoadDurationMs").isEmpty
+      .jsonPath("$.statistics.averageLocationLoadDurationMs").isEqualTo(1000.0)
       .jsonPath("$.statistics.maximumDurationMs").isEqualTo(1000)
       .jsonPath("$.statistics.averageTimeSpentSeconds").isEmpty
       .jsonPath("$.regions.length()").isEqualTo(3)
@@ -92,12 +93,13 @@ class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
     userName: String,
     region: String?,
     occurredAt: String = "2026-09-15T12:00:00Z",
+    eventType: EventType = EventType.SEARCH_PERSON_BY_ID,
   ) = TimelineEventEntity(
     id = UUID.randomUUID(),
     occurredAt = Instant.parse(occurredAt),
     userName = userName,
     crn = "X123456",
-    eventType = EventType.SEARCH_PERSON_BY_ID,
+    eventType = eventType,
     results = 1,
     durationMs = 1000,
     crnProbationAreas = region,
