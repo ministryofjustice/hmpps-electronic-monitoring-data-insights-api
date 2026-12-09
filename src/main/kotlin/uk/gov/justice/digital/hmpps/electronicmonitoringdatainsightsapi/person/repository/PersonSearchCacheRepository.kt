@@ -11,8 +11,19 @@ import java.time.Instant
 
 @Repository
 interface PersonSearchCacheRepository : JpaRepository<PersonSearchCacheEntity, String> {
-  @Query("SELECT c.candidates FROM PersonSearchCacheEntity c WHERE c.crn = :crn AND c.cachedAt >= :cutoff AND c.candidates IS NOT NULL")
+  @Query("SELECT c.candidates FROM PersonSearchCacheEntity c WHERE c.crn = :crn AND c.cachedAt >= :cutoff AND c.personId IS NOT NULL")
   fun findCandidates(@Param("crn") crn: String, @Param("cutoff") cutoff: Instant): String?
+
+  // A confirmed no-match stores an empty candidate list and no person ID.
+  // Manual invalidation clears the candidate list entirely.
+  @Query(
+    """
+      SELECT COUNT(c) > 0 FROM PersonSearchCacheEntity c
+      WHERE c.crn = :crn AND c.candidates IS NOT NULL
+        AND (c.personId IS NULL OR (c.personId IS NOT NULL AND c.cachedAt >= :cutoff))
+    """,
+  )
+  fun hasConfirmedNoMatchOrFreshMatch(@Param("crn") crn: String, @Param("cutoff") cutoff: Instant): Boolean
 
   @Transactional
   @Modifying
@@ -28,7 +39,7 @@ interface PersonSearchCacheRepository : JpaRepository<PersonSearchCacheEntity, S
   )
   fun upsert(
     @Param("crn") crn: String,
-    @Param("personId") personId: String,
+    @Param("personId") personId: String?,
     @Param("cachedAt") cachedAt: Instant,
     @Param("candidates") candidates: String,
   ): Int
@@ -49,6 +60,6 @@ interface PersonSearchCacheRepository : JpaRepository<PersonSearchCacheEntity, S
 
   @Transactional
   @Modifying
-  @Query("DELETE FROM PersonSearchCacheEntity c WHERE c.cachedAt < :cutoff")
+  @Query("DELETE FROM PersonSearchCacheEntity c WHERE c.cachedAt < :cutoff AND (c.personId IS NOT NULL OR c.candidates IS NULL)")
   fun deleteExpired(@Param("cutoff") cutoff: Instant)
 }
