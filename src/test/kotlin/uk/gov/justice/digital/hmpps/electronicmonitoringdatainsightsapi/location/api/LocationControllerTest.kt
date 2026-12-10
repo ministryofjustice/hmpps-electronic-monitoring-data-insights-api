@@ -13,6 +13,7 @@ import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 import org.springframework.beans.factory.ObjectProvider
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.entity.LatestGpsPingEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.model.Location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.model.PagedLocations
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
@@ -21,6 +22,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
 import java.time.Instant
+import java.util.Optional
 
 @ExtendWith(MockitoExtension::class)
 class LocationControllerTest {
@@ -62,13 +64,38 @@ class LocationControllerTest {
   fun `getLatestLocation reads the GPS timestamp by CRN`() {
     val crn = "X123456"
     val gpsDate = Instant.parse("2026-10-01T10:00:00Z")
-    whenever(latestGpsPingRepository.findGpsDate(crn)).thenReturn(gpsDate)
+    whenever(latestGpsPingRepository.findById(crn)).thenReturn(Optional.of(LatestGpsPingEntity(crn, "123456", gpsDate, Instant.now())))
 
     val response = locationController.getLatestLocation(123456L, crn)
 
     assertThat(response.statusCode.value()).isEqualTo(200)
     assertThat(response.body).isEqualTo(LocationResponse(emptyList(), gpsDate))
     verifyNoInteractions(locationService)
+  }
+
+  @Test
+  fun `getLatestLocation keeps a recent ping even when the cache entry is old`() {
+    val crn = "X123456"
+    val now = Instant.now()
+    val cached = LatestGpsPingEntity(crn, "123456", now.minusSeconds(60), now.minusSeconds(960))
+    whenever(latestGpsPingRepository.findById(crn)).thenReturn(Optional.of(cached))
+
+    assertThat(locationController.getLatestLocation(123456L, crn).body?.latestPositionGpsDate).isEqualTo(cached.gpsDate)
+    verifyNoInteractions(locationService)
+  }
+
+  @Test
+  fun `getLatestLocation refreshes a stale cache entry using the cached person ID`() {
+    val crn = "X123456"
+    val now = Instant.now()
+    val cached = LatestGpsPingEntity(crn, "654321", now.minusSeconds(7200), now.minusSeconds(960))
+    val latestPing = now.minusSeconds(60)
+    whenever(latestGpsPingRepository.findById(crn)).thenReturn(Optional.of(cached))
+    whenever(locationService.getLatestGpsDate("654321")).thenReturn(latestPing)
+    whenever(latestGpsPingRepository.refresh(crn, "654321", cached.cachedAt, latestPing)).thenReturn(1)
+
+    assertThat(locationController.getLatestLocation(123456L, crn).body?.latestPositionGpsDate).isEqualTo(latestPing)
+    verify(latestGpsPingRepository).refresh(crn, "654321", cached.cachedAt, latestPing)
   }
 
   @Test

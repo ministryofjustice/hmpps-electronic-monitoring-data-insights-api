@@ -12,4 +12,5 @@ class LatestGpsPingEntity(
   val crn: String,
   val personId: String?,
   val gpsDate: Instant,
+  val cachedAt: Instant,
 )

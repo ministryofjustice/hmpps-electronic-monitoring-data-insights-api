@@ -15,6 +15,8 @@ class LocationService(private val locationRepository: LocationRepository) {
 
   fun getLocationForPerson(personId: String, positionId: String): List<Location> = locationRepository.findByPersonIdAndPositionId(personId, positionId)
 
+  fun getLatestGpsDate(personId: String): Instant? = locationRepository.findLatestGpsDate(personId)
+
   private fun validateDates(from: Instant, to: Instant) {
     require(!from.isAfter(to)) { "`from` ($from) must be before or equal to `to` ($to)" }
   }
