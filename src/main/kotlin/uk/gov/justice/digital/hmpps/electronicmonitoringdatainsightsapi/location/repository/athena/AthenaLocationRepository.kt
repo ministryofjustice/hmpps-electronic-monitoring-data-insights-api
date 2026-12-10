@@ -101,6 +101,18 @@ class AthenaLocationRepository(
     return runner.run(sql, properties.athena.mdssDatabase, skipHeaderRow = true, mapper = ::mapRow, params = listOf(personId.toString(), positionId.toString()))
   }
 
+  override fun findLatestGpsDate(personId: String): Instant? = runner.run(
+    sql = """
+      SELECT MAX(position_gps_date) AS latest_position_gps_date
+      FROM position
+      WHERE person_id = CAST(? AS BIGINT)
+    """.trimIndent(),
+    database = properties.athena.mdssDatabase,
+    skipHeaderRow = true,
+    mapper = { cols -> parseTimestamp(cols.firstOrNull()?.varCharValue()) },
+    params = listOf(personId.toPersonId().toString()),
+  ).firstOrNull()
+
   override fun findRecordsSince(lastWatermark: String): List<Location> {
     val sql = """
       SELECT position_id, device_id, position_gps_date,

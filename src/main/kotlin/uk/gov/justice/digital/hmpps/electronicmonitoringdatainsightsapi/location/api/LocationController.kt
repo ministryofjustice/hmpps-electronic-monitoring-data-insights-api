@@ -22,6 +22,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.service.LocationService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
+import java.time.Duration
 import java.time.Instant
 import kotlin.time.ExperimentalTime
 
@@ -43,6 +44,8 @@ class LocationController(
 
   companion object {
     private const val DEV_PERSON_ID = "777777"
+    private val MAX_GPS_AGE = Duration.ofHours(1)
+    private val MAX_CACHE_AGE = Duration.ofMinutes(15)
   }
 
   @OptIn(ExperimentalTime::class)
@@ -119,7 +122,7 @@ class LocationController(
 
   @Operation(
     summary = "Get the latest GPS timestamp",
-    description = "Returns the latest cached GPS timestamp and GPS data recency status for the supplied CRN, with an empty locations list. Returns 404 when no timestamp is cached.",
+    description = "Returns the GPS timestamp and data recency status for the supplied CRN. Refreshes from Athena when the ping is older than one hour and the cache is older than 15 minutes. Returns 404 on a cache miss.",
   )
   @GetMapping("/latest")
   @PreAuthorize(HAS_VIEW_ROLE)
@@ -128,7 +131,24 @@ class LocationController(
     @RequestParam crn: String,
   ): ResponseEntity<LocationResponse> {
     require(crn.isNotBlank()) { "A CRN is required" }
-    val gpsDate = latestGpsPingRepository.findGpsDate(crn.trim()) ?: return ResponseEntity.notFound().build()
+    val cached = latestGpsPingRepository.findById(crn.trim()).orElse(null) ?: return ResponseEntity.notFound().build()
+    val now = Instant.now()
+    val cachedPersonId = cached.personId
+    val gpsDate = if (
+      cachedPersonId != null &&
+      cached.gpsDate.isBefore(now.minus(MAX_GPS_AGE)) &&
+      cached.cachedAt.isBefore(now.minus(MAX_CACHE_AGE))
+    ) {
+      val latestGpsDate = locationService.getLatestGpsDate(cachedPersonId)
+      val refreshedGpsDate = maxOf(cached.gpsDate, latestGpsDate ?: cached.gpsDate)
+      if (latestGpsPingRepository.refresh(cached.crn, cachedPersonId, cached.cachedAt, refreshedGpsDate) > 0) {
+        refreshedGpsDate
+      } else {
+        latestGpsPingRepository.findGpsDate(cached.crn) ?: return ResponseEntity.notFound().build()
+      }
+    } else {
+      cached.gpsDate
+    }
     return ResponseEntity.ok(
       LocationResponse(
         locations = emptyList(),
