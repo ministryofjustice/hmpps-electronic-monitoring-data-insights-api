@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly USERNAME="REPLACE_WITH_USERNAME"
-
-validate_configuration() {
-  [[ "$USERNAME" != "REPLACE_WITH_USERNAME" ]] || fail "
-ERROR: USERNAME must be updated before running this script.
-
-Example:
-  readonly USERNAME=\"BOBSMITH\"
-"
-}
+readonly DEV_USERNAME="REPLACE_DEV_USERNAME"
+readonly PREPROD_USERNAME="REPLACE_PREPROD_USERNAME"
+readonly PROD_USERNAME="REPLACE_PROD_USERNAME"
 
 fail() {
   echo "$*" >&2
   exit 1
+}
+
+validate_configuration() {
+  [[ "$DEV_USERNAME" != "REPLACE_DEV_USERNAME" ]] || fail "
+ERROR: DEV_USERNAME must be updated before running this script.
+"
+
+  [[ "$PREPROD_USERNAME" != "REPLACE_PREPROD_USERNAME" ]] || fail "
+ERROR: PREPROD_USERNAME must be updated before running this script.
+"
+
+  [[ "$PROD_USERNAME" != "REPLACE_PROD_USERNAME" ]] || fail "
+ERROR: PROD_USERNAME must be updated before running this script.
+"
 }
 
 require_commands() {
@@ -40,14 +47,17 @@ EOF
     1)
       ENVIRONMENT="dev"
       AUTH_HOST="sign-in-dev"
+      USERNAME="$DEV_USERNAME"
       ;;
     2)
       ENVIRONMENT="preprod"
       AUTH_HOST="sign-in-preprod"
+      USERNAME="$PREPROD_USERNAME"
       ;;
     3)
       ENVIRONMENT="prod"
       AUTH_HOST="sign-in"
+      USERNAME="$PROD_USERNAME"
       ;;
     *)
       fail "Invalid environment selection"
@@ -148,7 +158,7 @@ request_token() {
   pod=$(find_service_pod) \
     || fail "Could not find a running service pod"
 
-  echo "Requesting $TOKEN_NAME using $pod..." >&2
+  echo "Requesting $TOKEN_NAME using username $USERNAME via $pod..." >&2
 
   kubectl -n "$NAMESPACE" exec "$pod" -- \
     curl -fsS \
