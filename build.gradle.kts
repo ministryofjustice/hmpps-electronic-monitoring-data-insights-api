@@ -1,6 +1,6 @@
 plugins {
-  val kotlinVersion = "2.4.21"
-  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.2"
+  val kotlinVersion = "2.5.0"
+  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.4"
   id("io.gatling.gradle") version "3.16.1"
   kotlin("plugin.spring") version kotlinVersion
   kotlin("plugin.serialization") version kotlinVersion
@@ -11,11 +11,11 @@ configurations {
   testImplementation { exclude(group = "org.junit.vintage") }
 }
 
-val springdocOpenapiVersion = "3.2.0"
+val springdocOpenapiVersion = "3.2.1"
 val hmppsKotlinSpringBootStarterVersion = "3.1.0"
 val kotlinLoggingVersion = "3.0.5"
 val commonsTextVersion = "1.15.0"
-val athenaVersion = "2.59.8"
+val athenaVersion = "2.60.2"
 val shedlockVersion = "7.12.0"
 
 dependencies {
