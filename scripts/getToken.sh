@@ -3,6 +3,15 @@ set -euo pipefail
 
 readonly USERNAME="REPLACE_WITH_USERNAME"
 
+validate_configuration() {
+  [[ "$USERNAME" != "REPLACE_WITH_USERNAME" ]] || fail "
+ERROR: USERNAME must be updated before running this script.
+
+Example:
+  readonly USERNAME=\"BOBSMITH\"
+"
+}
+
 fail() {
   echo "$*" >&2
   exit 1
@@ -160,6 +169,7 @@ copy_to_clipboard() {
 #
 # Main
 #
+validate_configuration
 require_commands
 select_environment
 select_token
