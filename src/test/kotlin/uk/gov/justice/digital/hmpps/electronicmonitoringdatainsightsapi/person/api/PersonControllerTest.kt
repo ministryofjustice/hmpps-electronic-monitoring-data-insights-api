@@ -30,12 +30,10 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.p
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.OtherIds
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationArea
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiClient
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchOffender
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
@@ -131,26 +129,6 @@ class PersonControllerTest {
   fun `searchPeople records zero results when person has no location monitoring condition`() {
     val criteria = PeopleQueryCriteria(deliusId = "X123456", enrichIds = false)
     val exception = PersonWrongEnforceableConditionException("curfew")
-    whenever(currentUserService.username()).thenReturn("test-user")
-    whenever(personService.searchPeople(criteria)).thenThrow(exception)
-
-    assertThatThrownBy { controller.searchPeople(criteria, null) }.isSameAs(exception)
-
-    verify(timelineEventsService).record(
-      startedAt = any(),
-      userName = eq("test-user"),
-      crn = eq("X123456"),
-      eventType = eq(EventType.SEARCH_PERSON_BY_ID),
-      results = eq(0),
-      detail = eq(emptyMap()),
-    )
-    verify(personService, times(0)).personMatchScore(any(), any())
-  }
-
-  @Test
-  fun `searchPeople records zero results when person is outside the trial region`() {
-    val criteria = PeopleQueryCriteria(deliusId = "X123456", enrichIds = false)
-    val exception = PersonWrongRegionException("Other region")
     whenever(currentUserService.username()).thenReturn("test-user")
     whenever(personService.searchPeople(criteria)).thenThrow(exception)
 
@@ -481,7 +459,6 @@ class PersonControllerTest {
   fun `exists returns the UI link but prefetch stops when CRN access is denied`() {
     val crn = "X123456"
     val controller = accessControlledController(cprEnabled = true)
-    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(emptyList())
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
     whenever(currentUserService.username()).thenReturn("TEST_USER")
     whenever(accessControlApiClient.getUserAccess("TEST_USER", crn)).thenReturn(
@@ -546,63 +523,11 @@ class PersonControllerTest {
   }
 
   @Test
-  fun `exists endpoint returns the UI link for an active manager in a pilot area`() {
-    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(listOf("Other pilot", " Pilot area "))
-    whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
-    whenever(probationSearchApiClient.getProbationAreas("X123456")).thenReturn(
-      listOf("Other area", "Pilot area"),
-    )
-
-    val result = controller.existsInEMDI("X123456")
-
-    assertThat(result.statusCode).isEqualTo(HttpStatus.OK)
-    assertThat(result.body!!.uri.toString()).isEqualTo("https://example.test/people/X123456/locations")
-    verifyNoInteractions(personService, cprApiClient)
-  }
-
-  @Test
   fun `exists endpoint rejects an invalid CRN before calling probation search`() {
     assertThatThrownBy { controller.existsInEMDI("invalid") }
       .isInstanceOf(IllegalArgumentException::class.java)
       .hasMessage("The CRN provided (invalid) must be one uppercase letter followed by six digits")
     verifyNoInteractions(probationSearchApiClient, cprApiClient, personService)
-  }
-
-  @Test
-  fun `exists endpoint returns 404 for absent or ineligible managers`() {
-    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(listOf("Pilot area"))
-    val cases = listOf(
-      emptyList(),
-      listOf("Other area"),
-      listOf("X999999"),
-      listOf(""),
-    )
-    cases.forEach { offenders ->
-      whenever(probationSearchApiClient.getProbationAreas("X123456")).thenReturn(offenders)
-      val result = controller.existsInEMDI("X123456")
-      assertThat(result.statusCode).isEqualTo(HttpStatus.NOT_FOUND)
-      assertThat(result.body).isNull()
-    }
-  }
-
-  @Test
-  fun `exists endpoint returns 200 without lookup when pilot areas are empty`() {
-    whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
-    listOf(emptyList(), listOf("", " ")).forEach { areas ->
-      whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(areas)
-      val result = controller.existsInEMDI("X123456")
-      assertThat(result.statusCode).isEqualTo(HttpStatus.OK)
-      assertThat(result.body!!.uri.toString()).isEqualTo("https://example.test/people/X123456/locations")
-    }
-    verifyNoInteractions(probationSearchApiClient)
-  }
-
-  @Test
-  fun `exists endpoint propagates probation search failures`() {
-    whenever(serviceProperties.deliusResponsibleOrganisations).thenReturn(listOf("Pilot area"))
-    val failure = ProbationSearchApiException("Unavailable", RuntimeException())
-    whenever(probationSearchApiClient.getProbationAreas("X123456")).thenThrow(failure)
-    assertThatThrownBy { controller.existsInEMDI("X123456") }.isSameAs(failure)
   }
 
   @Test

@@ -26,8 +26,8 @@ import java.time.YearMonth
 
 class TimelineEventsServiceTest {
   private val repository = mockk<TimelineEventsRepository>()
-  private val properties = ServiceProperties("https://api.test", "https://ui.test", listOf(" London ", "", "London"))
-  private val service = TimelineEventsService(repository, properties)
+  private val properties = ServiceProperties("https://api.test", "https://ui.test")
+  private val service = TimelineEventsService(repository)
 
   @Test
   fun `records probation areas PDUs and tier from a single combined lookup`() {
@@ -36,7 +36,7 @@ class TimelineEventsServiceTest {
     every { repository.save(capture(event)) } answers { firstArg() }
     every { client.getProbationDetails("X123456") } returns ProbationSearchDetails(listOf("London", "Wales"), listOf("Hertfordshire"), "SPG")
 
-    TimelineEventsService(repository, properties, probationSearchApiClient = client)
+    TimelineEventsService(repository, probationSearchApiClient = client)
       .record(System.nanoTime(), "USER", "X123456", EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.crnProbationAreas).isEqualTo("London, Wales")
@@ -50,7 +50,7 @@ class TimelineEventsServiceTest {
     val client = mockk<ProbationSearchApiClient>()
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
-    val enrichedService = TimelineEventsService(repository, properties, probationSearchApiClient = client)
+    val enrichedService = TimelineEventsService(repository, probationSearchApiClient = client)
     enrichedService.record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
     verify(exactly = 0) { client.getProbationDetails(any()) }
     assertThat(event.captured.crnPdus).isNull()
@@ -77,7 +77,7 @@ class TimelineEventsServiceTest {
       listOf(team, team.copy(code = "T2"), Team("T3", "Team three", Pdu("P2", "PDU two"), Region("R2", "Region two"))),
     )
 
-    TimelineEventsService(repository, properties, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
+    TimelineEventsService(repository, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.userPdus).containsExactly("PDU one", "PDU two")
     assertThat(event.captured.userRegions).containsExactly("Region one", "Region two")
@@ -90,7 +90,7 @@ class TimelineEventsServiceTest {
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
 
-    listOf(service, TimelineEventsService(repository, properties, client)).forEach {
+    listOf(service, TimelineEventsService(repository, client)).forEach {
       it.record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
       assertThat(event.captured.userPdus).isNull()
@@ -105,7 +105,7 @@ class TimelineEventsServiceTest {
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
 
-    TimelineEventsService(repository, properties, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
+    TimelineEventsService(repository, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.userPdus).isEmpty()
     assertThat(event.captured.userRegions).isEmpty()
@@ -113,7 +113,8 @@ class TimelineEventsServiceTest {
 
   @Test
   fun `returns zero regional total without querying adoption when no areas are configured`() {
-    val unconfiguredService = TimelineEventsService(repository, properties.copy(deliusResponsibleOrganisations = listOf(" ")))
+    val unconfiguredService = TimelineEventsService(repository)
+    every { repository.getStatisticsRegions(any(), any()) } returns emptyList()
     every { repository.getStatistics(any(), any()) } returns statistics(users = 2, searches = 5, pops = 1)
 
     val response = unconfiguredService.getMonthlyMetrics(YearMonth.of(2026, 9))
@@ -135,6 +136,7 @@ class TimelineEventsServiceTest {
       every { adoption } returns 3L
     }
     cases.forEach { (month, from, to) ->
+      every { repository.getStatisticsRegions(any(), any()) } returns listOf("London")
       every { repository.getAdoption(Instant.parse(from), Instant.parse(to), listOf("London")) } returns listOf(row)
 
       every { repository.getStatistics(Instant.parse(from), Instant.parse(to)) } returns statistics(users = 2, searches = 5, pops = 1)

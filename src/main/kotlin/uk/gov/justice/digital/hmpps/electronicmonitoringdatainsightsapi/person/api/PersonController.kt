@@ -30,7 +30,6 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.e
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
@@ -126,7 +125,6 @@ class PersonController(
       when (exception) {
         is PersonNotFoundException,
         is PersonWrongEnforceableConditionException,
-        is PersonWrongRegionException,
         is PersonNoPositionsException,
         is PersonOutsideOrderPeriodException,
         -> recordPersonSearch(startedAt, username, crn, emptyList())
@@ -314,34 +312,25 @@ class PersonController(
       return ResponseEntity.internalServerError().build()
     }
 
+    validateCrn(crn)
+
     val provider = devPersonProvider.ifAvailable
-
     val useDevStub = devStubEnabled && crn in DEV_CRNS && provider != null
-    val exists = if (useDevStub) {
-      log.info("Using hardcoded dev person in existsInEMDI endpoint")
-      true
-    } else {
-      personInPilotArea(crn)
-    }
 
-    return if (exists) {
-      if (!useDevStub) {
-        val username = if (accessControlEnabled) currentUserService.username() else null
-        personSearchCache.prefetch(crn) {
-          if (username != null && username != "SYSTEM") {
-            checkUserAccess(username, crn)
-          }
-          personService.searchPeople(findPerson(crn))
+    if (!useDevStub) {
+      val username = if (accessControlEnabled) currentUserService.username() else null
+      personSearchCache.prefetch(crn) {
+        if (username != null && username != "SYSTEM") {
+          checkUserAccess(username, crn)
         }
+        personService.searchPeople(findPerson(crn))
       }
-      ResponseEntity.ok(
-        ExistsInEMDI(
-          URI("${serviceProperties.uiBaseUrl}/people/$crn/locations"),
-        ),
-      )
-    } else {
-      ResponseEntity.notFound().build()
     }
+    return ResponseEntity.ok(
+      ExistsInEMDI(
+        URI("${serviceProperties.uiBaseUrl}/people/$crn/locations"),
+      ),
+    )
   }
 
   @PreAuthorize(HAS_EDIT_ROLE)
@@ -361,24 +350,6 @@ class PersonController(
     require(CRN_PATTERN.matches(crn)) {
       "The CRN provided ($crn) must be one uppercase letter followed by six digits"
     }
-  }
-
-  private fun personInPilotArea(crn: String): Boolean {
-    validateCrn(crn)
-
-    val pilotAreas = serviceProperties.deliusResponsibleOrganisations
-      .map(String::trim)
-      .filter(String::isNotEmpty)
-      .toSet()
-    if (pilotAreas.isEmpty()) return true
-
-    val probationAreas = probationSearchApiClient.getProbationAreas(crn)
-    probationAreas.forEach {
-      if (it in pilotAreas) {
-        return true
-      }
-    }
-    return false
   }
 
   private fun enrichPeopleQueryCriteria(peopleQueryCriteria: PeopleQueryCriteria): PeopleQueryCriteria {
