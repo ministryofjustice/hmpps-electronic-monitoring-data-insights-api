@@ -17,7 +17,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timeline
 import java.time.Duration
 import java.time.Instant
 
-@TestPropertySource(properties = ["person-search-cache.enabled=true", "access-control.enabled=true", "cpr.enabled=true"])
+@TestPropertySource(properties = ["person-search-cache.enabled=true", "access-control.enabled=true"])
 class AuthenticatedPersonSearchPrefetchTest : IntegrationTestBase() {
 
   @Autowired
