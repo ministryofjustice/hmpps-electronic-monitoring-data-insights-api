@@ -61,8 +61,6 @@ class PersonController(
   private val personSearchCache: PersonSearchCache,
   @Value("\${dev.stub.enabled:false}")
   private val devStubEnabled: Boolean,
-  @Value("\${cpr.enabled:false}")
-  private val cprEnabled: Boolean,
   @Value("\${access-control.enabled:false}")
   private val accessControlEnabled: Boolean = false,
   @Value("\${service.offline:false}")
@@ -358,10 +356,6 @@ class PersonController(
 
   private fun findPerson(crn: String): PeopleQueryCriteria {
     validateCrn(crn)
-
-    if (!cprEnabled) {
-      return PeopleQueryCriteria(deliusId = crn)
-    }
 
     val person = cprApiClient.getPersonByCrn(crn)
 

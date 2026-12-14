@@ -96,7 +96,6 @@ class PersonControllerTest {
       cprApiClient = cprApiClient,
       accessControlApiClient = accessControlApiClient,
       devStubEnabled = false,
-      cprEnabled = false,
       timelineEventsService = timelineEventsService,
       latestGpsPingRepository = latestGpsPingRepository,
       personSearchCache = personSearchCache,
@@ -196,7 +195,7 @@ class PersonControllerTest {
   fun `searchPeople enriches missing ids and accepts the prioritised candidate just above the threshold`() {
     val crn = "X123456"
 
-    val controller = cprEnabledController()
+    val controller = controller()
     val gpsDate = Instant.parse("2026-11-30T10:00:00Z")
     val unmatched = Person(personId = "123456")
     val postcodeMatch = Person(personId = "234567", postCode = "sw1h9aj", positionData = PositionData(true, gpsDate))
@@ -276,7 +275,7 @@ class PersonControllerTest {
   @ValueSource(doubles = [29.99, 30.0])
   fun `searchPeople rejects scores at or below the threshold`(overallMatchScore: Double) {
     val crn = "X123456"
-    val controller = cprEnabledController()
+    val controller = controller()
     val criteria = PeopleQueryCriteria(deliusId = crn, enrichIds = true)
     val cprPerson = CprPerson(identifiers = CprIdentifiers(crns = listOf(crn)))
     val person = Person(
@@ -318,7 +317,7 @@ class PersonControllerTest {
     verifyNoInteractions(latestGpsPingRepository)
   }
 
-  private fun cprEnabledController() = PersonController(
+  private fun controller() = PersonController(
     personService = personService,
     probationSearchApiClient = probationSearchApiClient,
     devPersonProvider = devPersonProvider,
@@ -327,7 +326,6 @@ class PersonControllerTest {
     cprApiClient = cprApiClient,
     accessControlApiClient = accessControlApiClient,
     devStubEnabled = false,
-    cprEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
     personSearchCache = personSearchCache,
@@ -437,7 +435,7 @@ class PersonControllerTest {
   @Test
   fun `exists returns the UI link but prefetch stops when CRN access is denied`() {
     val crn = "X123456"
-    val controller = accessControlledController(cprEnabled = true)
+    val controller = accessControlledController()
     whenever(serviceProperties.uiBaseUrl).thenReturn("https://example.test")
     whenever(currentUserService.username()).thenReturn("TEST_USER")
     whenever(accessControlApiClient.getUserAccess("TEST_USER", crn)).thenReturn(
@@ -456,7 +454,7 @@ class PersonControllerTest {
     verifyNoInteractions(cprApiClient, personService)
   }
 
-  private fun accessControlledController(cprEnabled: Boolean = false) = PersonController(
+  private fun accessControlledController() = PersonController(
     personService = personService,
     probationSearchApiClient = probationSearchApiClient,
     devPersonProvider = devPersonProvider,
@@ -465,7 +463,6 @@ class PersonControllerTest {
     cprApiClient = cprApiClient,
     accessControlApiClient = accessControlApiClient,
     devStubEnabled = false,
-    cprEnabled = cprEnabled,
     accessControlEnabled = true,
     timelineEventsService = timelineEventsService,
     latestGpsPingRepository = latestGpsPingRepository,
@@ -484,7 +481,6 @@ class PersonControllerTest {
       cprApiClient = cprApiClient,
       accessControlApiClient = accessControlApiClient,
       devStubEnabled = true,
-      cprEnabled = true,
       timelineEventsService = timelineEventsService,
       serviceOffline = true,
       latestGpsPingRepository = latestGpsPingRepository,
@@ -521,7 +517,6 @@ class PersonControllerTest {
       accessControlApiClient = accessControlApiClient,
       timelineEventsService = timelineEventsService,
       devStubEnabled = true,
-      cprEnabled = false,
       latestGpsPingRepository = latestGpsPingRepository,
       scoreRejectThreshold = 30.0,
       personSearchCache = personSearchCache,

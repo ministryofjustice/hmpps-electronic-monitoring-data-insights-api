@@ -23,6 +23,9 @@ data class ApisProperties(
   @field:Valid
   val probationSearchApi: ApiEndpoint,
 
+  @field:Valid
+  val probationIntegrationApi: ApiEndpoint,
+
 ) {
   /**
    * Configuration for an individual API endpoint.
