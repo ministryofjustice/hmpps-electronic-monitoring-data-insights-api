@@ -10,7 +10,6 @@ data class AthenaProperties(
   val pollIntervalMs: Long = 500,
   val timeoutMs: Long = 120000,
   val role: String? = null,
-  val responsibleOrganisations: List<String> = emptyList(),
 ) {
-  override fun toString(): String = "defaultDatabase=$defaultDatabase, mdssDatabase=$mdssDatabase, fmsDatabase=$fmsDatabase, outputLocation=$outputLocation, workgroup=$workgroup, rowLimit=$rowLimit, pollIntervalMs=$pollIntervalMs, timeoutMs=$timeoutMs, role=$role, responsibleOrganisations=$responsibleOrganisations"
+  override fun toString(): String = "defaultDatabase=$defaultDatabase, mdssDatabase=$mdssDatabase, fmsDatabase=$fmsDatabase, outputLocation=$outputLocation, workgroup=$workgroup, rowLimit=$rowLimit, pollIntervalMs=$pollIntervalMs, timeoutMs=$timeoutMs, role=$role"
 }

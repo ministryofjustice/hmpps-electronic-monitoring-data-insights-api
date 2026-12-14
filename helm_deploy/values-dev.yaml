@@ -37,7 +37,6 @@ generic-service:
     STATUS_ALERT_ENABLED: "true"
     TIMELINE_EVENTS_REPORT_ENABLED: "true"
     PERSON_MATCH_ALERT_ENABLED: "true"
-    DELIUS_RESPONSIBLE_ORGANISATIONS: "West Midlands Region,London,East of England"
 
   namespace_secrets:
     hmpps-electronic-monitoring-data-insights-ui-os-maps:

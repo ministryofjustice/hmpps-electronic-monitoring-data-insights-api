@@ -153,53 +153,6 @@ class AthenaPersonRepositoryTest {
   }
 
   @Test
-  fun `search should select responsible organisation without filtering SQL when configured`() {
-    val sqlSlot = slot<String>()
-    val paramsSlot = slot<List<String>>()
-
-    val propertiesWithResponsibleOrganisations = properties.copy(
-      athena = properties.athena.copy(
-        responsibleOrganisations = listOf(
-          "Probation London Community/Suspended Sentence",
-          "Probation London Licences",
-        ),
-      ),
-    )
-
-    val repository = AthenaPersonRepository(runner, propertiesWithResponsibleOrganisations)
-
-    val nomisId = "A1234BC"
-
-    every {
-      runner.fetchPaged<Person>(
-        sql = capture(sqlSlot),
-        database = eq(propertiesWithResponsibleOrganisations.athena.defaultDatabase),
-        cursor = isNull(),
-        params = capture(paramsSlot),
-        pageSize = eq(propertiesWithResponsibleOrganisations.athena.rowLimit),
-        mapper = any(),
-      )
-    } returns PaginatedResult(emptyList(), null)
-
-    repository.searchPeople(
-      PeopleQueryCriteria(
-        nomisId = nomisId,
-        pncId = null,
-        deliusId = null,
-      ),
-      nextToken = null,
-    )
-
-    assertThat(sqlSlot.captured)
-      .doesNotContain("AND c.responsible_organisation IN")
-      .contains("c.responsible_organisation AS responsible_organisation")
-      .contains("AND c.mdss_person_id IS NOT NULL")
-
-    assertThat(paramsSlot.captured).contains(nomisId)
-    assertThat(paramsSlot.captured).doesNotContain("Probation London Licences")
-  }
-
-  @Test
   fun `search should OR populated person identifiers ignoring case`() {
     val sqlSlot = slot<String>()
     val paramsSlot = slot<List<String>>()

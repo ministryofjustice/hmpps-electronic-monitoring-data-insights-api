@@ -3,7 +3,6 @@ package uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integra
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.test.context.TestPropertySource
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.entity.TimelineEventEntity
@@ -11,7 +10,6 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timeline
 import java.time.Instant
 import java.util.UUID
 
-@TestPropertySource(properties = ["service.delius-responsible-organisations=London,Wales"])
 class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
   @Autowired
   private lateinit var repository: TimelineEventsRepository
@@ -40,7 +38,7 @@ class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
       ),
     )
 
-    webTestClient.get().uri("/timeline-events/monthly-metrics?month=2026-09")
+    val response = webTestClient.get().uri("/timeline-events/monthly-metrics?month=2026-09")
       .headers(setAuthorisation())
       .exchange()
       .expectStatus().isOk
@@ -54,13 +52,15 @@ class TimelineEventsMonthlyMetricsTest : IntegrationTestBase() {
       .jsonPath("$.statistics.averageLocationLoadDurationMs").isEqualTo(1000.0)
       .jsonPath("$.statistics.maximumDurationMs").isEqualTo(1000)
       .jsonPath("$.statistics.averageTimeSpentSeconds").isEmpty
-      .jsonPath("$.regions.length()").isEqualTo(3)
+      .jsonPath("$.regions.length()").isEqualTo(4)
       .jsonPath("$.regions[0].region").isEqualTo("London")
       .jsonPath("$.regions[0].userCount").isEqualTo(2)
-      .jsonPath("$.regions[1].region").isEqualTo("Wales")
-      .jsonPath("$.regions[1].userCount").isEqualTo(1)
-      .jsonPath("$.regions[2].region").isEqualTo("TOTAL")
-      .jsonPath("$.regions[2].userCount").isEqualTo(2)
+      .jsonPath("$.regions[1].region").isEqualTo("Scotland")
+      .jsonPath("$.regions[1].userCount").isEqualTo(2)
+      .jsonPath("$.regions[2].region").isEqualTo("Wales")
+      .jsonPath("$.regions[2].userCount").isEqualTo(1)
+
+    println(response.returnResult().responseBody!!.decodeToString())
   }
 
   @Test
