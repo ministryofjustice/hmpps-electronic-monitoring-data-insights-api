@@ -250,21 +250,6 @@ class PersonController(
   @PreAuthorize(HAS_VIEW_ROLE)
   @Operation(
     tags = ["People"],
-    summary = "Get raw caseload data",
-    description = "Returns raw caseload rows for a Delius ID.",
-  )
-  @RequestMapping(
-    method = [RequestMethod.GET],
-    path = ["/raw-caseload/{deliusId}"],
-    produces = [MediaType.APPLICATION_JSON_VALUE],
-  )
-  fun getRawCaseload(@PathVariable deliusId: String) = ResponseEntity.ok(
-    personService.getRawCaseloadByDeliusId(deliusId),
-  )
-
-  @PreAuthorize(HAS_VIEW_ROLE)
-  @Operation(
-    tags = ["People"],
     summary = "Search for people by personal details - ** Dev use only **",
     description = "Searches caseload by partial forename and surname, date of birth, and postcode. This is for Dev use only **" +
       "Use CRN or person name/dob to return results from EM. The CRN option gets the person name and dob from CPR and then they " +
