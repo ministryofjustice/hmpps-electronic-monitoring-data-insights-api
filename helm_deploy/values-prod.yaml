@@ -8,13 +8,12 @@ generic-service:
     host: electronic-monitoring-data-insights-api.hmpps.service.justice.gov.uk
 
   env:
+    OS_PLACES_BASE_URL: "https://api.os.uk"
     HMPPS_AUTH_URL: "https://sign-in.hmpps.service.justice.gov.uk/auth"
     PERSON_RECORD_API_URL: "https://hmpps-person-record.hmpps.service.justice.gov.uk"
-    CPR_ENABLED: "true"
     PROBATION_SEARCH_API_URL: "https://probation-offender-search.hmpps.service.justice.gov.uk"
-    PROBATION_INTEGRATION_ENABLED: "true"
     PROBATION_INTEGRATION_API_URL: "https://emdi-and-delius.hmpps.service.justice.gov.uk"
-    PROBATION_SEARCH_ENABLED: "true"
+    PERSON_SEARCH_CACHE_ENABLED: "false"
     ACCESS_CONTROL_API_URL: "https://probation-access-control.hmpps.service.justice.gov.uk"
     ACCESS_CONTROL_ENABLED: "true"
     UI_SERVICE_BASE_URL: "https://electronic-monitoring-data-insights-ui.hmpps.service.justice.gov.uk"
@@ -25,16 +24,13 @@ generic-service:
     FMS_DB: "serco_fms_curated_dev_dbt"
     ATHENA_OUTPUT_BUCKET: "s3://emds-prod-athena-query-results-20240918073115959600000002/output"
     WORKGROUP: "976799291502-default"
-    RESPONSIBLE_ORGANISATIONS: "Probation London Community/Suspended Sentence,Probation London Licences,Probation West Midlands,Probation East of England"
-    DELIUS_RESPONSIBLE_ORGANISATIONS: "West Midlands Region,London,East of England"
     STATUS_ALERT_ENABLED: "true"
     TIMELINE_EVENTS_REPORT_ENABLED: "true"
     PERSON_MATCH_ALERT_ENABLED: "true"
 
   namespace_secrets:
-    hmpps-electronic-monitoring-data-insights-api-client-creds:
-      PROBATION_INT_API_CLIENT_ID: "PROBATION_INT_API_CLIENT_ID"
-      PROBATION_INT_API_CLIENT_SECRET: "PROBATION_INT_API_CLIENT_SECRET"
+    hmpps-electronic-monitoring-data-insights-ui-os-maps:
+      OS_MAPS_API_KEY: "OS_MAPS_API_KEY"
     slack-webhook-prod:
       SLACK_WEBHOOK_URL: "hub_channel_url"
 

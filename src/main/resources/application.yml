@@ -82,7 +82,6 @@ aws:
     pollIntervalMs: 500
     timeoutMs: ${ATHENA_TIMEOUT_MS:120000}
     role: ${ATHENA_GENERAL_IAM_ROLE:}
-    responsibleOrganisations: ${RESPONSIBLE_ORGANISATIONS:}
 
 management:
   endpoints:
@@ -107,9 +106,9 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+    version: 5.36.0
 
 service:
-  delius-responsible-organisations: ${DELIUS_RESPONSIBLE_ORGANISATIONS:}
   offline: ${SERVICE_OFFLINE:false}
   base-url: ${SERVICE_BASE_URL}
   ui-base-url: ${UI_SERVICE_BASE_URL}
@@ -117,18 +116,12 @@ service:
     cache-timeout: ${SERVICE_STATUS_CACHE_TIMEOUT:5m}
     data-out-of-sync-threshold-minutes: ${SERVICE_STATUS_DATA_OUT_OF_SYNC_THRESHOLD_MINUTES:15}
 
-cpr:
-  enabled: ${CPR_ENABLED:false}
-
-probation:
-  search:
-    enabled: ${PROBATION_SEARCH_ENABLED:false}
-
-probation-integration:
-  enabled: ${PROBATION_INTEGRATION_ENABLED:false}
-
 access-control:
   enabled: ${ACCESS_CONTROL_ENABLED:false}
+
+person-search-cache:
+  enabled: ${PERSON_SEARCH_CACHE_ENABLED:false}
+  reset-hour: ${PERSON_SEARCH_CACHE_RESET_HOUR:7}
 
 person-matching:
   name-weight: ${PERSON_MATCHING_NAME_WEIGHT:0.4}
@@ -139,7 +132,12 @@ person-matching:
 
 person-match-alert:
   enabled: ${PERSON_MATCH_ALERT_ENABLED:false}
-  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:30}
+  score-threshold: ${PERSON_MATCH_ALERT_SCORE_THRESHOLD:40}
+  score-reject-threshold: ${PERSON_MATCH_ALERT_SCORE_REJECT_THRESHOLD:30}
+
+location:
+  gps-recency:
+    threshold-minutes: 60
 
 slack:
   webhook-url: ${SLACK_WEBHOOK_URL:}
@@ -159,3 +157,8 @@ apis:
     url: ${PROBATION_SEARCH_API_URL}
   probation-integration-api:
     url: ${PROBATION_INTEGRATION_API_URL}
+
+os:
+  places:
+    base-url: ${OS_PLACES_BASE_URL:https://api.os.uk}
+    api-key: ${OS_MAPS_API_KEY:}

@@ -36,6 +36,7 @@ interface TimelineEventsRepository : JpaRepository<TimelineEventEntity, UUID> {
         AND occurred_at < :to
         AND TRIM(area.region) IN (:regions)
         AND user_name NOT IN ('AUTH_ADM', 'SYS')
+        AND event_type IN ('SEARCH_PERSON_BY_ID', 'VIEW_PERSON_LOCATIONS')
       GROUP BY ROLLUP(TRIM(area.region))
       ORDER BY CASE WHEN TRIM(area.region) IS NULL THEN 1 ELSE 0 END,
                adoption DESC

@@ -1,0 +1,30 @@
+{
+  "ResultSet": {
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "CaseSensitive": false,
+          "CatalogName": "hive",
+          "Label": "latest_position",
+          "Name": "latest_position",
+          "Nullable": "UNKNOWN",
+          "Precision": 3,
+          "Scale": 0,
+          "SchemaName": "",
+          "TableName": "",
+          "Type": "timestamp"
+        }
+      ]
+    },
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "latest_position"
+          }
+        ]
+      }
+    ]
+  },
+  "UpdateCount": 0
+}

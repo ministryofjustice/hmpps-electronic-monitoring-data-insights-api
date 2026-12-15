@@ -6,9 +6,7 @@ import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import software.amazon.awssdk.regions.Region
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.alert.PersonMatchAlertService
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.athena.AwsProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddress
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddressStatus
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
@@ -17,7 +15,6 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.c
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.EmPersonDetails
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
 import java.time.Instant
@@ -36,7 +33,7 @@ class PersonServiceTest {
     personMatchScoreRepository,
     PersonMatchingProperties(),
     personMatchAlertService,
-    AwsProperties(region = Region.EU_WEST_2),
+    mockk(),
   )
 
   @BeforeEach
@@ -275,19 +272,6 @@ class PersonServiceTest {
     assertThat(result?.personId).isEqualTo("123456")
 
     verify(exactly = 1) { personRepository.findByPersonById(personId) }
-  }
-
-  @Test
-  fun `getRawCaseloadByDeliusId should call repository and return the result`() {
-    val deliusId = "E643189"
-    val rawCaseload = listOf(RawCaseload(deliusId = deliusId))
-
-    every { personRepository.findRawCaseloadByDeliusId(deliusId) } returns rawCaseload
-
-    val result = personService.getRawCaseloadByDeliusId(deliusId)
-
-    assertThat(result).isEqualTo(rawCaseload)
-    verify(exactly = 1) { personRepository.findRawCaseloadByDeliusId(deliusId) }
   }
 
   @Test

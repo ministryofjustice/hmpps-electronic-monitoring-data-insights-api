@@ -1,0 +1,37 @@
+{
+  "ResultSet": {
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "CaseSensitive": false,
+          "CatalogName": "hive",
+          "Label": "latest_position",
+          "Name": "latest_position",
+          "Nullable": "UNKNOWN",
+          "Precision": 3,
+          "Scale": 0,
+          "SchemaName": "",
+          "TableName": "",
+          "Type": "timestamp"
+        }
+      ]
+    },
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "latest_position"
+          }
+        ]
+      },
+      {
+        "Data": [
+          {
+            "VarCharValue": "2025-09-09 18:00:00.000000"
+          }
+        ]
+      }
+    ]
+  },
+  "UpdateCount": 0
+}

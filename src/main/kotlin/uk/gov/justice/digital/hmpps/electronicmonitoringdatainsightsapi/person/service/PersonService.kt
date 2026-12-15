@@ -5,37 +5,37 @@ import org.springframework.http.HttpStatus.NOT_FOUND
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.alert.PersonMatchAlertService
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.athena.AwsProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.jpa.Constants
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ComparedValue
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.DeliusAddress
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.DeliusIdentifiers
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.DeliusPersonDetails
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.EmCompareResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonSearchRequest
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonSearchResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonSearchType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PostcodeComparedValue
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PersonalDetailsSearchCriteria
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.round
+import kotlin.time.toKotlinInstant
 
 @Service
 class PersonService(
@@ -44,16 +44,33 @@ class PersonService(
   private val personMatchScoreRepository: PersonMatchScoreRepository,
   private val personMatchingProperties: PersonMatchingProperties,
   private val personMatchAlertService: PersonMatchAlertService,
-  awsProperties: AwsProperties,
+  private val personSearchCache: PersonSearchCache,
 ) {
 
-  private val responsibleOrganisations = awsProperties.athena.responsibleOrganisations
-    .map(String::trim)
-    .filter(String::isNotEmpty)
-    .toSet()
-
   fun searchPeople(personsQueryCriteria: PeopleQueryCriteria, nextToken: String? = null): PagedPeople {
-    val latestPeople = latestRecords(fetchAllPeople(personsQueryCriteria, nextToken))
+    val crn = personsQueryCriteria.cacheableCrn()?.takeIf { nextToken == null }
+    if (crn == null) return filterSearchResults(latestRecords(fetchAllPeople(personsQueryCriteria, nextToken)))
+
+    return personSearchCache.search(crn, ::filterSearchResults) {
+      latestRecords(fetchAllPeople(personsQueryCriteria, nextToken))
+    }
+  }
+
+  // Explicit identifier overrides must retain their own search semantics.
+  private fun PeopleQueryCriteria.cacheableCrn(): String? {
+    val crn = deliusId?.trim()?.takeIf { it.matches(Regex("[A-Z][0-9]{6}")) } ?: return null
+    val identifiers = person?.identifiers
+    val defaultCriteria = PeopleQueryCriteria(
+      deliusId = deliusId,
+      nomisId = identifiers?.prisonNumbers?.firstOrNull(),
+      pncId = identifiers?.pncs?.firstOrNull(),
+      orderIds = identifiers?.otherIdentifiers.orEmpty().filter { it.startsWith("MON") },
+      person = person,
+    )
+    return crn.takeIf { this == defaultCriteria }
+  }
+
+  private fun filterSearchResults(latestPeople: List<Person>): PagedPeople {
     // if no person found at all -> return.
     if (latestPeople.isEmpty()) throw PersonNotFoundException()
     // filter on enforceable condition
@@ -64,27 +81,20 @@ class PersonService(
       throw PersonWrongEnforceableConditionException(enforceableConditions.joinToString(", "))
     }
 
-    // filter on responsible organisation
-    val responsibleOrgPeople = filterByResponsibleOrganisation(locationMonitoringPeople)
-    if (responsibleOrgPeople.isEmpty()) {
-      val regionsFound = locationMonitoringPeople.map { it.responsibleOrganisation?.takeIf(String::isNotBlank) ?: "Unknown" }.distinct()
-      throw PersonWrongRegionException(regionsFound.joinToString(", "))
-    }
-
-    // filter on no position data
-    val positionPeople = filterByHavingPositionData(responsibleOrgPeople)
-    if (positionPeople.isEmpty()) {
-      val isMonitored = responsibleOrgPeople.any { it.isMonitored }
-      throw PersonNoPositionsException(isMonitored)
-    }
-
     // filter on current order period
-    val currentOrderPeople = filterByCurrentOrderPeriod(positionPeople)
+    val currentOrderPeople = filterByCurrentOrderPeriod(locationMonitoringPeople)
     if (currentOrderPeople.isEmpty()) {
       throw PersonOutsideOrderPeriodException()
     }
 
-    return PagedPeople(persons = currentOrderPeople, nextToken = null)
+    // filter on no position data
+    val positionPeople = filterByHavingPositionData(currentOrderPeople)
+    if (positionPeople.isEmpty()) {
+      val isMonitored = currentOrderPeople.any { it.isMonitored }
+      throw PersonNoPositionsException(isMonitored)
+    }
+
+    return PagedPeople(persons = positionPeople, nextToken = null)
   }
 
   private fun fetchAllPeople(criteria: PeopleQueryCriteria, nextToken: String?): List<Person> {
@@ -105,28 +115,23 @@ class PersonService(
     return records.filter { it.groupedDate == latestDate }
   }
 
-  private fun filterByResponsibleOrganisation(people: List<Person>): List<Person> = if (responsibleOrganisations.isEmpty()) {
-    people
-  } else {
-    people.filter { it.responsibleOrganisation in responsibleOrganisations }
-  }
-
   private fun filterByEnforceableCondition(people: List<Person>): List<Person> = people.filter { it.enforceableCondition in Constants.ENFORCEABLE_CONDITIONS }
 
   private fun filterByHavingPositionData(people: List<Person>): List<Person> = people.filter { it.positionData?.hasPositionData ?: false }
 
   private fun filterByCurrentOrderPeriod(people: List<Person>): List<Person> {
-    val today = LocalDate.now(ZoneOffset.UTC)
+    val now = Instant.now().toKotlinInstant()
+
     return people.filter { person ->
-      val startDate = person.orderStartDate?.atZone(ZoneOffset.UTC)?.toLocalDate()
-      val endDate = person.orderEndDate?.atZone(ZoneOffset.UTC)?.toLocalDate()
-      startDate != null && endDate != null && !today.isBefore(startDate) && !today.isAfter(endDate)
+      person.orderStartDate?.toKotlinInstant()?.let { start ->
+        person.orderEndDate?.toKotlinInstant()?.let { end ->
+          now in start..end
+        }
+      } ?: false
     }
   }
 
   fun getPersonById(personId: String): Person? = personRepository.findByPersonById(personId)
-
-  fun getRawCaseloadByDeliusId(deliusId: String): List<RawCaseload> = personRepository.findRawCaseloadByDeliusId(deliusId)
 
   fun compareEmPerson(crn: String, personId: String): EmCompareResponse {
     val cprPerson = cprApiClient.getPersonByCrn(crn)
@@ -181,7 +186,25 @@ class PersonService(
 
   fun searchPeopleByPersonalDetails(request: PersonSearchRequest): PersonSearchResponse {
     val cprPerson = request.crn?.trim()?.takeIf(String::isNotEmpty)?.let(cprApiClient::getPersonByCrn)
-    val people = personRepository.findByPersonalDetails(resolveSearchCriteria(request, cprPerson))
+    val identifierMatches = if (cprPerson != null) {
+      latestRecords(
+        fetchAllPeople(
+          PeopleQueryCriteria(
+            deliusId = request.crn?.trim(),
+            pncId = cprPerson.identifiers.pncs.firstOrNull(),
+            nomisId = cprPerson.identifiers.prisonNumbers.firstOrNull(),
+            orderIds = cprPerson.identifiers.otherIdentifiers.filter { it.startsWith("MON") },
+            person = cprPerson,
+          ),
+          nextToken = null,
+        ),
+      )
+    } else {
+      emptyList()
+    }
+    val people = identifierMatches.ifEmpty {
+      personRepository.findByPersonalDetails(resolveSearchCriteria(request, cprPerson))
+    }
       .updateOutsidePeriodFlag()
       .sortedWith(
         compareByDescending<Person> { it.enforceableCondition == "location_monitoring" }
@@ -194,6 +217,12 @@ class PersonService(
           forename = it.firstName,
           surname = it.lastName,
           dateOfBirth = it.dateOfBirth,
+          identifiers = DeliusIdentifiers(
+            crns = it.identifiers.crns,
+            prisonNumbers = it.identifiers.prisonNumbers,
+            pncs = it.identifiers.pncs,
+            otherIdentifiers = it.identifiers.otherIdentifiers.filter { identifier -> identifier.startsWith("MON") },
+          ),
           address = it.addresses.firstOrNull { address -> address.status?.code.equals("M", ignoreCase = true) }?.let { address ->
             DeliusAddress(
               buildingNumber = address.details["buildingNumber"] as? String,
@@ -209,16 +238,17 @@ class PersonService(
         )
       },
       athenaPeople = people,
+      searchType = if (identifierMatches.isNotEmpty()) PersonSearchType.IDENTIFIER else PersonSearchType.FUZZY_NAME_SEARCH_REQUIRES_CPR_VERIFICATION,
     )
   }
 
   private fun List<Person>.updateOutsidePeriodFlag(): List<Person> {
-    val today = LocalDate.now()
+    val today = Instant.now().toKotlinInstant()
 
     for (person in this) {
-      val startDate = person.orderStartDate?.atZone(ZoneOffset.UTC)?.toLocalDate() ?: continue
-      val endDate = person.orderEndDate?.atZone(ZoneOffset.UTC)?.toLocalDate() ?: continue
-      person.outsideOrderPeriod = today.isBefore(startDate) || today.isAfter(endDate)
+      val startDate = person.orderStartDate?.toKotlinInstant() ?: continue
+      val endDate = person.orderEndDate?.toKotlinInstant() ?: continue
+      person.outsideOrderPeriod = today in startDate..endDate
     }
 
     return this
@@ -352,12 +382,6 @@ class PersonService(
     ?.lowercase(Locale.UK)
     ?.replace(Regex("[^\\p{L}\\s-]"), "")
     ?.replace(Regex("[\\s-]+"), " ")
-    ?.takeIf(String::isNotEmpty)
-
-  private fun String?.normalisePostcode(): String? = this
-    ?.trim()
-    ?.lowercase(Locale.UK)
-    ?.replace(Regex("\\s+"), "")
     ?.takeIf(String::isNotEmpty)
 
   private fun percentage(score: Double): Double = round(score * 10_000) / 100

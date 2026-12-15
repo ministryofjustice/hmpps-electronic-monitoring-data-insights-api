@@ -20,7 +20,6 @@ aws:
     pollIntervalMs: 500
     timeoutMs: ${ATHENA_TIMEOUT_MS:120000}
     role: ${ATHENA_GENERAL_IAM_ROLE:}
-    responsibleOrganisations: ${RESPONSIBLE_ORGANISATIONS:}
 
 service:
   base-url: http://localhost:8081
@@ -29,6 +28,3 @@ service:
 apis:
   probation-integration-api:
     url: https://emdi-and-delius-dev.hmpps.service.justice.gov.uk
-
-probation-integration:
-  enabled: ${PROBATION_INTEGRATION_ENABLED:false}

@@ -11,6 +11,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.access.prepost.PreAuthorize
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -22,16 +23,20 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.a
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.accesscontrol.AccessResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.probationsearch.ProbationSearchApiClient
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.HAS_EDIT_ROLE
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.HAS_VIEW_ROLE
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonMatchException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.EventType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timelineevents.service.TimelineEventsService
@@ -52,14 +57,16 @@ class PersonController(
   private val cprApiClient: CprApiClient,
   private val accessControlApiClient: AccessControlApiClient,
   private val timelineEventsService: TimelineEventsService,
+  private val latestGpsPingRepository: LatestGpsPingRepository,
+  private val personSearchCache: PersonSearchCache,
   @Value("\${dev.stub.enabled:false}")
   private val devStubEnabled: Boolean,
-  @Value("\${cpr.enabled:false}")
-  private val cprEnabled: Boolean,
   @Value("\${access-control.enabled:false}")
   private val accessControlEnabled: Boolean = false,
   @Value("\${service.offline:false}")
   private val serviceOffline: Boolean = false,
+  @param:Value("\${person-match-alert.score-reject-threshold:30}")
+  private val scoreRejectThreshold: Double,
 ) {
 
   companion object {
@@ -116,7 +123,6 @@ class PersonController(
       when (exception) {
         is PersonNotFoundException,
         is PersonWrongEnforceableConditionException,
-        is PersonWrongRegionException,
         is PersonNoPositionsException,
         is PersonOutsideOrderPeriodException,
         -> recordPersonSearch(startedAt, username, crn, emptyList())
@@ -124,21 +130,48 @@ class PersonController(
       }
       throw exception
     }
-    if (pagedPeople.persons.isNotEmpty() && enrichedPeopleQueryCriteria.person != null) {
-      personService.personMatchScore(enrichedPeopleQueryCriteria.person, pagedPeople.persons.first())
+
+    // At this point all the candidate results are in the pagedPeople object. The list may still contain people
+    // who have been matched in error. This could be because the MONID or one of the common ids have been used
+    // on more than one person in the EM data.
+    // reorder the results so that people with matching postcodes or DOB from CPR
+    // are brought to the top of the list
+
+    val cprPerson = enrichedPeopleQueryCriteria.person
+    val orderedPeople = cprPerson?.let {
+      val dob = it.dateOfBirth
+      val postcodes = it.addresses.mapNotNull { address -> address.postcode.normalisePostcode() }.toSet()
+
+      pagedPeople.persons.sortedByDescending { person ->
+        (dob != null && dob == person.dob?.toString()) || person.postCode.normalisePostcode() in postcodes
+      }
+    } ?: pagedPeople.persons
+
+    val people = orderedPeople.distinctBy(Person::personId)
+    val firstPerson = people.firstOrNull()
+    if (cprPerson != null && firstPerson != null) {
+      val score = personService.personMatchScore(cprPerson, firstPerson)
+      if (score.overallMatchScore <= scoreRejectThreshold) {
+        log.info("Rejecting person match for CPR person ${score.personId} with score ${score.overallMatchScore}")
+        recordPersonSearch(startedAt, username, crn, emptyList())
+        throw PersonMatchException(score.crn)
+      }
     }
 
-    recordPersonSearch(startedAt, username, crn, pagedPeople.persons.distinctBy(Person::personId))
+    val gpsDate = firstPerson?.positionData?.latestPositionGpsDate
+    if (crn != null && firstPerson != null && gpsDate != null) {
+      latestGpsPingRepository.upsert(crn, firstPerson.personId, gpsDate)
+    }
+    recordPersonSearch(startedAt, username, crn, people)
     return ResponseEntity.ok(
       PersonResponse(
-        persons = pagedPeople.persons.distinctBy(Person::personId),
+        persons = people,
         nextToken = pagedPeople.nextToken,
       ),
     )
   }
 
   private fun recordPersonSearch(startedAt: Long, username: String, crn: String?, people: List<Person>) {
-    val probationAreas = probationSearchApiClient.getProbationAreas(crn)
     timelineEventsService.record(
       startedAt = startedAt,
       userName = username,
@@ -149,7 +182,6 @@ class PersonController(
         people.takeUnless { it.isEmpty() }
           ?.let { people -> put("personIds", people.map(Person::personId)) }
       },
-      crnProbationAreas = probationAreas.joinToString(", "),
     )
   }
 
@@ -216,21 +248,6 @@ class PersonController(
   @PreAuthorize(HAS_VIEW_ROLE)
   @Operation(
     tags = ["People"],
-    summary = "Get raw caseload data",
-    description = "Returns raw caseload rows for a Delius ID.",
-  )
-  @RequestMapping(
-    method = [RequestMethod.GET],
-    path = ["/raw-caseload/{deliusId}"],
-    produces = [MediaType.APPLICATION_JSON_VALUE],
-  )
-  fun getRawCaseload(@PathVariable deliusId: String) = ResponseEntity.ok(
-    personService.getRawCaseloadByDeliusId(deliusId),
-  )
-
-  @PreAuthorize(HAS_VIEW_ROLE)
-  @Operation(
-    tags = ["People"],
     summary = "Search for people by personal details - ** Dev use only **",
     description = "Searches caseload by partial forename and surname, date of birth, and postcode. This is for Dev use only **" +
       "Use CRN or person name/dob to return results from EM. The CRN option gets the person name and dob from CPR and then they " +
@@ -278,48 +295,44 @@ class PersonController(
       return ResponseEntity.internalServerError().build()
     }
 
+    validateCrn(crn)
+
     val provider = devPersonProvider.ifAvailable
+    val useDevStub = devStubEnabled && crn in DEV_CRNS && provider != null
 
-    val exists = if (
-      devStubEnabled &&
-      crn in DEV_CRNS &&
-      provider != null
-    ) {
-      log.info("Using hardcoded dev person in existsInEMDI endpoint")
-      true
-    } else {
-      personInPilotArea(crn)
+    if (!useDevStub) {
+      val username = if (accessControlEnabled) currentUserService.username() else null
+      personSearchCache.prefetch(crn) {
+        if (username != null && username != "SYSTEM") {
+          checkUserAccess(username, crn)
+        }
+        personService.searchPeople(findPerson(crn))
+      }
     }
-
-    return if (exists) {
-      ResponseEntity.ok(
-        ExistsInEMDI(
-          URI("${serviceProperties.uiBaseUrl}/people/$crn/locations"),
-        ),
-      )
-    } else {
-      ResponseEntity.notFound().build()
-    }
+    return ResponseEntity.ok(
+      ExistsInEMDI(
+        URI("${serviceProperties.uiBaseUrl}/people/$crn/locations"),
+      ),
+    )
   }
 
-  private fun personInPilotArea(crn: String): Boolean {
+  @PreAuthorize(HAS_EDIT_ROLE)
+  @Operation(summary = "Clear the person search cache for a CRN")
+  @DeleteMapping("/search-cache/{crn}")
+  fun clearPersonSearchCache(@PathVariable crn: String): ResponseEntity<Void> {
+    validateCrn(crn)
+    val username = currentUserService.username()
+    if (accessControlEnabled && username != "SYSTEM") {
+      checkUserAccess(username, crn)
+    }
+    personSearchCache.clear(crn)
+    return ResponseEntity.noContent().build()
+  }
+
+  private fun validateCrn(crn: String) {
     require(CRN_PATTERN.matches(crn)) {
       "The CRN provided ($crn) must be one uppercase letter followed by six digits"
     }
-
-    val pilotAreas = serviceProperties.deliusResponsibleOrganisations
-      .map(String::trim)
-      .filter(String::isNotEmpty)
-      .toSet()
-    if (pilotAreas.isEmpty()) return true
-
-    val probationAreas = probationSearchApiClient.getProbationAreas(crn)
-    probationAreas.forEach {
-      if (it in pilotAreas) {
-        return true
-      }
-    }
-    return false
   }
 
   private fun enrichPeopleQueryCriteria(peopleQueryCriteria: PeopleQueryCriteria): PeopleQueryCriteria {
@@ -342,13 +355,7 @@ class PersonController(
   }
 
   private fun findPerson(crn: String): PeopleQueryCriteria {
-    require(CRN_PATTERN.matches(crn)) {
-      "The CRN provided ($crn) must be one uppercase letter followed by six digits"
-    }
-
-    if (!cprEnabled) {
-      return PeopleQueryCriteria(deliusId = crn)
-    }
+    validateCrn(crn)
 
     val person = cprApiClient.getPersonByCrn(crn)
 
