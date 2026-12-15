@@ -11,11 +11,8 @@ generic-service:
     OS_PLACES_BASE_URL: "https://api.os.uk"
     HMPPS_AUTH_URL: "https://sign-in.hmpps.service.justice.gov.uk/auth"
     PERSON_RECORD_API_URL: "https://hmpps-person-record.hmpps.service.justice.gov.uk"
-    CPR_ENABLED: "true"
     PROBATION_SEARCH_API_URL: "https://probation-offender-search.hmpps.service.justice.gov.uk"
-    PROBATION_INTEGRATION_ENABLED: "true"
     PROBATION_INTEGRATION_API_URL: "https://emdi-and-delius.hmpps.service.justice.gov.uk"
-    PROBATION_SEARCH_ENABLED: "true"
     PERSON_SEARCH_CACHE_ENABLED: "false"
     ACCESS_CONTROL_API_URL: "https://probation-access-control.hmpps.service.justice.gov.uk"
     ACCESS_CONTROL_ENABLED: "true"
@@ -34,9 +31,6 @@ generic-service:
   namespace_secrets:
     hmpps-electronic-monitoring-data-insights-ui-os-maps:
       OS_MAPS_API_KEY: "OS_MAPS_API_KEY"
-    hmpps-electronic-monitoring-data-insights-api-client-creds:
-      PROBATION_INT_API_CLIENT_ID: "PROBATION_INT_API_CLIENT_ID"
-      PROBATION_INT_API_CLIENT_SECRET: "PROBATION_INT_API_CLIENT_SECRET"
     slack-webhook-prod:
       SLACK_WEBHOOK_URL: "hub_channel_url"
 

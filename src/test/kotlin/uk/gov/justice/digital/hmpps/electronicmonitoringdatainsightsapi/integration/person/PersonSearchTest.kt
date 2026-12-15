@@ -27,7 +27,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
-@TestPropertySource(properties = ["cpr.enabled=true", "person-match-alert.score-reject-threshold=30", "person-search-cache.enabled=true"])
+@TestPropertySource(properties = ["person-match-alert.score-reject-threshold=30", "person-search-cache.enabled=true"])
 class PersonSearchTest : IntegrationTestBase() {
 
   @Autowired

@@ -5,14 +5,12 @@ import org.springframework.http.HttpStatus.NOT_FOUND
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.alert.PersonMatchAlertService
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.athena.AwsProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongRegionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.jpa.Constants
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ComparedValue
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.DeliusAddress
@@ -28,7 +26,6 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PersonalDetailsSearchCriteria
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.RawCaseload
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
@@ -47,14 +44,8 @@ class PersonService(
   private val personMatchScoreRepository: PersonMatchScoreRepository,
   private val personMatchingProperties: PersonMatchingProperties,
   private val personMatchAlertService: PersonMatchAlertService,
-  awsProperties: AwsProperties,
   private val personSearchCache: PersonSearchCache,
 ) {
-
-  private val responsibleOrganisations = awsProperties.athena.responsibleOrganisations
-    .map(String::trim)
-    .filter(String::isNotEmpty)
-    .toSet()
 
   fun searchPeople(personsQueryCriteria: PeopleQueryCriteria, nextToken: String? = null): PagedPeople {
     val crn = personsQueryCriteria.cacheableCrn()?.takeIf { nextToken == null }
@@ -90,15 +81,8 @@ class PersonService(
       throw PersonWrongEnforceableConditionException(enforceableConditions.joinToString(", "))
     }
 
-    // filter on responsible organisation
-    val responsibleOrgPeople = filterByResponsibleOrganisation(locationMonitoringPeople)
-    if (responsibleOrgPeople.isEmpty()) {
-      val regionsFound = locationMonitoringPeople.map { it.responsibleOrganisation?.takeIf(String::isNotBlank) ?: "Unknown" }.distinct()
-      throw PersonWrongRegionException(regionsFound.joinToString(", "))
-    }
-
     // filter on current order period
-    val currentOrderPeople = filterByCurrentOrderPeriod(responsibleOrgPeople)
+    val currentOrderPeople = filterByCurrentOrderPeriod(locationMonitoringPeople)
     if (currentOrderPeople.isEmpty()) {
       throw PersonOutsideOrderPeriodException()
     }
@@ -131,12 +115,6 @@ class PersonService(
     return records.filter { it.groupedDate == latestDate }
   }
 
-  private fun filterByResponsibleOrganisation(people: List<Person>): List<Person> = if (responsibleOrganisations.isEmpty()) {
-    people
-  } else {
-    people.filter { it.responsibleOrganisation in responsibleOrganisations }
-  }
-
   private fun filterByEnforceableCondition(people: List<Person>): List<Person> = people.filter { it.enforceableCondition in Constants.ENFORCEABLE_CONDITIONS }
 
   private fun filterByHavingPositionData(people: List<Person>): List<Person> = people.filter { it.positionData?.hasPositionData ?: false }
@@ -154,8 +132,6 @@ class PersonService(
   }
 
   fun getPersonById(personId: String): Person? = personRepository.findByPersonById(personId)
-
-  fun getRawCaseloadByDeliusId(deliusId: String): List<RawCaseload> = personRepository.findRawCaseloadByDeliusId(deliusId)
 
   fun compareEmPerson(crn: String, personId: String): EmCompareResponse {
     val cprPerson = cprApiClient.getPersonByCrn(crn)

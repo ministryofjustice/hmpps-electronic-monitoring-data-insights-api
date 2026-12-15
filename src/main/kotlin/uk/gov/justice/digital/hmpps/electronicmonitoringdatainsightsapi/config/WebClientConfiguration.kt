@@ -52,4 +52,15 @@ class WebClientConfiguration(
     url = apisProperties.probationSearchApi.url,
     timeout = apiProperties.timeout,
   )
+
+  @Bean(name = ["probationIntegrationApiWebClient"])
+  fun probationIntegrationApiWebClient(
+    authorizedClientManager: OAuth2AuthorizedClientManager,
+    builder: WebClient.Builder,
+  ): WebClient = builder.authorisedWebClient(
+    authorizedClientManager,
+    registrationId = "probation-integration-api",
+    url = apisProperties.probationIntegrationApi.url,
+    timeout = apiProperties.timeout,
+  )
 }
