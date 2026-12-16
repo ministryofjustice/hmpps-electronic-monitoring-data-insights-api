@@ -11,6 +11,13 @@ data class CprPerson(
   val dateOfBirth: String? = null,
   val addresses: List<CprAddress> = emptyList(),
   val identifiers: CprIdentifiers,
+  val aliases: List<CprAlias> = emptyList(),
+)
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+data class CprAlias(
+  val firstName: String? = null,
+  val lastName: String? = null,
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)

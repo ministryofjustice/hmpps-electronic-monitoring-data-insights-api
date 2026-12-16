@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.alert.PersonMatchAlertService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddress
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAddressStatus
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprAlias
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprIdentifiers
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
@@ -202,6 +203,26 @@ class PersonServiceTest {
 
     assertThat(result.exactNameMatch).isFalse()
     assertThat(result.nameScore).isEqualTo(100.0)
+  }
+
+  @Test
+  fun `personMatchScore should score the best alias separately from the primary name`() {
+    every { personMatchScoreRepository.save(any()) } answers { firstArg() }
+    val cprPerson = nonExactCprPerson().copy(
+      firstName = "Mary",
+      lastName = "Jones",
+      dateOfBirth = null,
+      addresses = emptyList(),
+      aliases = listOf(CprAlias("John", "Smith"), CprAlias("Jane", "Doe")),
+    )
+
+    val result = personService.personMatchScore(cprPerson, emPerson())
+
+    assertThat(result.nameScore).isEqualTo(0.0)
+    assertThat(result.overallMatchScore).isEqualTo(0.0)
+    assertThat(result.aliasNameScore).isEqualTo(100.0)
+    assertThat(result.overallMatchScoreWithAlias).isEqualTo(40.0)
+    verify(exactly = 1) { personMatchAlertService.alertIfBelowThreshold(result) }
   }
 
   @Test
