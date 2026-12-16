@@ -305,6 +305,9 @@ class PersonService(
     val exactPostcodeMatch = cprPostcode != null && cprPostcode == emPostcode
     val exactDobMatch = cprDob != null && cprDob == emDob
     val nameScore = cprNames.maxOfOrNull { stringSimilarity(it, emName) } ?: 0.0
+    val aliasNameScore = cprPerson.aliases
+      .flatMap { nameCandidates(it.firstName, it.lastName) }
+      .maxOfOrNull { stringSimilarity(it, emName) }
     val postcodeScore = stringSimilarity(cprPostcode, emPostcode)
     val postcodeMatchedPreviousAddress = postcodeScore < 1.0 &&
       emPostcode != null &&
@@ -314,8 +317,9 @@ class PersonService(
     val dobScore = dateSimilarity(cprDob, emDob)
     val properties = personMatchingProperties
     val totalWeight = properties.nameWeight + properties.postcodeWeight + properties.dateOfBirthWeight
-    val overallScore = (
-      nameScore * properties.nameWeight +
+
+    fun overallScoreFor(nameSimilarity: Double): Double = (
+      nameSimilarity * properties.nameWeight +
         postcodeScore * properties.postcodeWeight +
         dobScore * properties.dateOfBirthWeight
       ) / totalWeight
@@ -330,9 +334,11 @@ class PersonService(
       nameScore = percentage(nameScore),
       postcodeScore = percentage(postcodeScore),
       dobScore = percentage(dobScore),
-      overallMatchScore = percentage(overallScore),
+      overallMatchScore = percentage(overallScoreFor(nameScore)),
       createdAt = Instant.now(),
       postcodeMatchedPreviousAddress = postcodeMatchedPreviousAddress,
+      aliasNameScore = aliasNameScore?.let(::percentage),
+      overallMatchScoreWithAlias = aliasNameScore?.let { percentage(overallScoreFor(it)) },
     )
     val previousMatch = personMatchScoreRepository.findFirstByCrnAndPersonIdOrderByCreatedAtDesc(crn, personId)
     val savedMatch = personMatchScoreRepository.save(match)

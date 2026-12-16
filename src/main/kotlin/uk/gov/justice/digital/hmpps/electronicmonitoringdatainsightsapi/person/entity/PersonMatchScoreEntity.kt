@@ -22,4 +22,6 @@ class PersonMatchScoreEntity(
   val overallMatchScore: Double,
   val createdAt: Instant,
   val postcodeMatchedPreviousAddress: Boolean? = null,
+  val aliasNameScore: Double? = null,
+  val overallMatchScoreWithAlias: Double? = null,
 )

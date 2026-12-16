@@ -33,6 +33,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.e
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.normalisePostcode
@@ -149,13 +150,13 @@ class PersonController(
 
     val people = orderedPeople.distinctBy(Person::personId)
     val firstPerson = people.firstOrNull()
+
+    // calculate the person match score
     if (cprPerson != null && firstPerson != null) {
       val score = personService.personMatchScore(cprPerson, firstPerson)
-      if (score.overallMatchScore <= scoreRejectThreshold) {
-        log.info("Rejecting person match for CPR person ${score.personId} with score ${score.overallMatchScore}")
-        recordPersonSearch(startedAt, username, crn, emptyList())
-        throw PersonMatchException(score.crn)
-      }
+
+      // decide whether to reject the result
+      resultThresholdTest(score, startedAt, username, crn)
     }
 
     val gpsDate = firstPerson?.positionData?.latestPositionGpsDate
@@ -169,6 +170,38 @@ class PersonController(
         nextToken = pagedPeople.nextToken,
       ),
     )
+  }
+
+  /*
+   * Reject the match if the overall score is at or below the threshold
+   * and the alias score does not exceed the threshold.
+   *
+   * Overall Score       Alias Score         Result
+   * ------------------------------------------------
+   * Below threshold     Below threshold     Reject
+   * Below threshold     Above threshold     Accept
+   * Above threshold     Below threshold     Accept
+   * Above threshold     null                Accept
+   * Below threshold     null                Reject
+   * Equal to threshold  null                Reject
+   *
+   * A missing alias score cannot override a low overall score.
+   */
+  private fun resultThresholdTest(
+    score: PersonMatchScoreEntity,
+    startedAt: Long,
+    username: String,
+    crn: String?,
+  ) {
+    val overallScoreRejected = score.overallMatchScore <= scoreRejectThreshold
+    val aliasScoreRejected = score.overallMatchScoreWithAlias
+      ?.let { it <= scoreRejectThreshold } ?: true
+
+    if (overallScoreRejected && aliasScoreRejected) {
+      log.info("Rejecting person match for CPR person ${score.personId} with score ${score.overallMatchScore}")
+      recordPersonSearch(startedAt, username, crn, emptyList())
+      throw PersonMatchException(score.crn)
+    }
   }
 
   private fun recordPersonSearch(startedAt: Long, username: String, crn: String?, people: List<Person>) {

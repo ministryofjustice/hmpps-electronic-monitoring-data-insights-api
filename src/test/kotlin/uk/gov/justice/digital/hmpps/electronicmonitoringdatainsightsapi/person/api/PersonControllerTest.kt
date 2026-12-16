@@ -6,7 +6,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.Mock
 import org.mockito.junit.jupiter.MockitoExtension
 import org.mockito.kotlin.any
@@ -191,8 +191,12 @@ class PersonControllerTest {
     verify(personService).compareEmPerson("X123456", "41593")
   }
 
-  @Test
-  fun `searchPeople enriches missing ids and accepts the prioritised candidate just above the threshold`() {
+  @ParameterizedTest
+  @CsvSource("30.01,", "20.0,31.0")
+  fun `searchPeople accepts the prioritised candidate when the primary or alias score passes the rejection threshold`(
+    overallMatchScore: Double,
+    overallMatchScoreWithAlias: Double?,
+  ) {
     val crn = "X123456"
 
     val controller = controller()
@@ -237,9 +241,10 @@ class PersonControllerTest {
       nameScore = 100.0,
       postcodeScore = 100.0,
       dobScore = 100.0,
-      overallMatchScore = 30.01,
+      overallMatchScore = overallMatchScore,
       createdAt = Instant.now(),
       postcodeMatchedPreviousAddress = false,
+      overallMatchScoreWithAlias = overallMatchScoreWithAlias,
     )
 
     whenever(personService.personMatchScore(cprPerson, postcodeMatch)).thenReturn(personMatchScoreEntity)
@@ -272,8 +277,11 @@ class PersonControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(doubles = [29.99, 30.0])
-  fun `searchPeople rejects scores at or below the threshold`(overallMatchScore: Double) {
+  @CsvSource("29.99,", "30.0,", "20.0,29.99", "20.0,30.0")
+  fun `searchPeople rejects a low primary score when the alias does not exceed the rejection threshold`(
+    overallMatchScore: Double,
+    overallMatchScoreWithAlias: Double?,
+  ) {
     val crn = "X123456"
     val controller = controller()
     val criteria = PeopleQueryCriteria(deliusId = crn, enrichIds = true)
@@ -295,6 +303,7 @@ class PersonControllerTest {
       overallMatchScore = overallMatchScore,
       createdAt = Instant.now(),
       postcodeMatchedPreviousAddress = false,
+      overallMatchScoreWithAlias = overallMatchScoreWithAlias,
     )
 
     whenever(currentUserService.username()).thenReturn("TEST_USER")

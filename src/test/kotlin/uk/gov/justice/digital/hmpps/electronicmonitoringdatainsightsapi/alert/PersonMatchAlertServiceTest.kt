@@ -8,7 +8,6 @@ import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.web.client.RestClient
-import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.config.ServiceProperties
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import java.time.Instant
 import java.util.UUID
@@ -19,16 +18,16 @@ class PersonMatchAlertServiceTest {
   private val restClient = restClientBuilder.build()
 
   @Test
-  fun `sends match details when the overall score is below the threshold`() {
+  fun `includes the alias overall score when the primary overall score is below the threshold`() {
     val service = service(enabled = true)
-    val match = match(exactNameMatch = false)
+    val match = match(exactNameMatch = false, aliasNameScore = 100.0, overallMatchScoreWithAlias = 100.0)
     server.expect(requestTo(WEBHOOK_URL))
       .andExpect(method(HttpMethod.POST))
       .andExpect(
         content().json(
           """
           {
-            "text": "Non-exact EM match — CRN: X123456 · EM person: 41593 · Overall: 94.2% · name: 85.5% · <https://emd-api.test/people/em-compare?crn=X123456&personId=41593|Compare CPR and EM data (Need auth token)>"
+            "text": "Non-exact EM match — CRN: X123456 · EM person: 41593 · Overall: 94.2% · Overall with alias: 100.0% · name: 85.5%, alias name score: 100.0%"
           }
           """.trimIndent(),
         ),
@@ -50,7 +49,7 @@ class PersonMatchAlertServiceTest {
         content().json(
           """
           {
-            "text": "Non-exact EM match — CRN: X123456 · EM person: 41593 · Overall: 94.2% · postcode: 50.0% (matched on a previous address) · <https://emd-api.test/people/em-compare?crn=X123456&personId=41593|Compare CPR and EM data (Need auth token)>"
+            "text": "Non-exact EM match — CRN: X123456 · EM person: 41593 · Overall: 94.2% · postcode: 50.0% (matched on a previous address)"
           }
           """.trimIndent(),
         ),
@@ -88,16 +87,14 @@ class PersonMatchAlertServiceTest {
     scoreThreshold = scoreThreshold,
     slackWebhookUrl = WEBHOOK_URL,
     restClient = restClient,
-    serviceProperties = ServiceProperties(
-      baseUrl = "https://emd-api.test",
-      uiBaseUrl = "https://emd-ui.test",
-    ),
   )
 
   private fun match(
     exactNameMatch: Boolean = true,
     exactPostcodeMatch: Boolean = true,
     postcodeMatchedPreviousAddress: Boolean? = null,
+    aliasNameScore: Double? = null,
+    overallMatchScoreWithAlias: Double? = null,
   ) = PersonMatchScoreEntity(
     id = UUID.randomUUID(),
     crn = "X123456",
@@ -111,6 +108,8 @@ class PersonMatchAlertServiceTest {
     overallMatchScore = if (exactNameMatch && exactPostcodeMatch) 100.0 else 94.2,
     createdAt = Instant.parse("2026-08-14T10:00:00Z"),
     postcodeMatchedPreviousAddress = postcodeMatchedPreviousAddress,
+    aliasNameScore = aliasNameScore,
+    overallMatchScoreWithAlias = overallMatchScoreWithAlias,
   )
 
   private companion object {
