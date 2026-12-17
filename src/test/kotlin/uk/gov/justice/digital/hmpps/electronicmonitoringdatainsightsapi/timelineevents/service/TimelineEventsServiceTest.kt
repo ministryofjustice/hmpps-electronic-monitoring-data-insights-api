@@ -27,7 +27,13 @@ import java.time.YearMonth
 class TimelineEventsServiceTest {
   private val repository = mockk<TimelineEventsRepository>()
   private val properties = ServiceProperties("https://api.test", "https://ui.test")
-  private val service = TimelineEventsService(repository)
+  private val integrationClient = mockk<ProbationIntegrationApiClient> {
+    every { getUserTeams(any()) } returns TeamsResponse(emptyList())
+  }
+  private val searchClient = mockk<ProbationSearchApiClient> {
+    every { getProbationDetails(any()) } returns null
+  }
+  private val service = TimelineEventsService(repository, integrationClient, searchClient)
 
   @Test
   fun `records probation areas PDUs and tier from a single combined lookup`() {
@@ -36,7 +42,7 @@ class TimelineEventsServiceTest {
     every { repository.save(capture(event)) } answers { firstArg() }
     every { client.getProbationDetails("X123456") } returns ProbationSearchDetails(listOf("London", "Wales"), listOf("Hertfordshire"), "SPG")
 
-    TimelineEventsService(repository, probationSearchApiClient = client)
+    TimelineEventsService(repository, integrationClient, client)
       .record(System.nanoTime(), "USER", "X123456", EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.crnProbationAreas).isEqualTo("London, Wales")
@@ -50,7 +56,7 @@ class TimelineEventsServiceTest {
     val client = mockk<ProbationSearchApiClient>()
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
-    val enrichedService = TimelineEventsService(repository, probationSearchApiClient = client)
+    val enrichedService = TimelineEventsService(repository, integrationClient, client)
     enrichedService.record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
     verify(exactly = 0) { client.getProbationDetails(any()) }
     assertThat(event.captured.crnPdus).isNull()
@@ -77,25 +83,24 @@ class TimelineEventsServiceTest {
       listOf(team, team.copy(code = "T2"), Team("T3", "Team three", Pdu("P2", "PDU two"), Region("R2", "Region two"))),
     )
 
-    TimelineEventsService(repository, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
+    TimelineEventsService(repository, client, searchClient).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.userPdus).containsExactly("PDU one", "PDU two")
     assertThat(event.captured.userRegions).containsExactly("Region one", "Region two")
   }
 
   @Test
-  fun `records null user PDU and region lists when integration is disabled or fails`() {
+  fun `records null user PDU and region lists when integration fails`() {
     val client = mockk<ProbationIntegrationApiClient>()
     every { client.getUserTeams("USER") } throws IllegalStateException("Unavailable")
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
 
-    listOf(service, TimelineEventsService(repository, client)).forEach {
-      it.record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
+    TimelineEventsService(repository, client, searchClient)
+      .record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
-      assertThat(event.captured.userPdus).isNull()
-      assertThat(event.captured.userRegions).isNull()
-    }
+    assertThat(event.captured.userPdus).isNull()
+    assertThat(event.captured.userRegions).isNull()
   }
 
   @Test
@@ -105,7 +110,7 @@ class TimelineEventsServiceTest {
     val event = slot<TimelineEventEntity>()
     every { repository.save(capture(event)) } answers { firstArg() }
 
-    TimelineEventsService(repository, client).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
+    TimelineEventsService(repository, client, searchClient).record(System.nanoTime(), "USER", null, EventType.SEARCH_PERSON_BY_ID, 1)
 
     assertThat(event.captured.userPdus).isEmpty()
     assertThat(event.captured.userRegions).isEmpty()
@@ -113,7 +118,7 @@ class TimelineEventsServiceTest {
 
   @Test
   fun `returns zero regional total without querying adoption when no areas are configured`() {
-    val unconfiguredService = TimelineEventsService(repository)
+    val unconfiguredService = TimelineEventsService(repository, integrationClient, searchClient)
     every { repository.getStatisticsRegions(any(), any()) } returns emptyList()
     every { repository.getStatistics(any(), any()) } returns statistics(users = 2, searches = 5, pops = 1)
 
