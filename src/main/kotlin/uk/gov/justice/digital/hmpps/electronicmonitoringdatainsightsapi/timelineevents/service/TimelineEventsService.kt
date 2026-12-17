@@ -25,8 +25,8 @@ private val log = KotlinLogging.logger {}
 @Service
 class TimelineEventsService(
   private val timelineEventsRepository: TimelineEventsRepository,
-  private val probationIntegrationApiClient: ProbationIntegrationApiClient? = null,
-  private val probationSearchApiClient: ProbationSearchApiClient? = null,
+  private val probationIntegrationApiClient: ProbationIntegrationApiClient,
+  private val probationSearchApiClient: ProbationSearchApiClient,
 ) {
 
   fun getMonthlyMetrics(month: YearMonth): TimelineEventsMonthlyMetricsResponse {
@@ -126,14 +126,14 @@ class TimelineEventsService(
     )
 
     val teams = try {
-      probationIntegrationApiClient?.getUserTeams(userName)?.teams
+      probationIntegrationApiClient.getUserTeams(userName)?.teams
     } catch (exception: Exception) {
       log.warn(exception) { "Failed to retrieve teams for timeline event userName=$userName" }
       null
     }
 
     val probationDetails = try {
-      crn?.let { probationSearchApiClient?.getProbationDetails(it) }
+      crn?.let { probationSearchApiClient.getProbationDetails(it) }
     } catch (exception: Exception) {
       log.warn(exception) { "Failed to retrieve probation details for timeline event crn=$crn" }
       null
