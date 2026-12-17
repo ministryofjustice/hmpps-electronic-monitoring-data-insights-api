@@ -23,6 +23,9 @@ probation-search-api:
     id: probation-search-api-client
     secret: client-secret
 
+PROBATION_INT_API_CLIENT_ID: probation-integration-api-client
+PROBATION_INT_API_CLIENT_SECRET: client-secret
+
 aws:
   region: eu-west-2
   endpoint-url: http://localhost:8091

@@ -50,6 +50,12 @@ spring:
             client-secret: ${probation-access-control-api.client.secret}
             authorization-grant-type: client_credentials
             scope: read
+          probation-integration-api:
+            provider: hmpps-auth
+            client-id: ${PROBATION_INT_API_CLIENT_ID}
+            client-secret: ${PROBATION_INT_API_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope: read
   http:
     codecs:
       max-in-memory-size: 10MB
