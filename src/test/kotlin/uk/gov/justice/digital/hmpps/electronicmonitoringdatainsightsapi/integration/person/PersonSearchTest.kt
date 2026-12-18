@@ -4,6 +4,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.okJson
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -12,12 +13,17 @@ import org.springframework.cache.CacheManager
 import org.springframework.cache.interceptor.SimpleKey
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.expectBody
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.IntegrationTestBase
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integration.wiremock.HmppsAuthApiExtension.Companion.hmppsAuth
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ExistsInEMDI
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonSearchCacheRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatus
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatusResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.service.ServiceStatusCacheConfig
@@ -35,6 +41,9 @@ class PersonSearchTest : IntegrationTestBase() {
 
   @Autowired
   private lateinit var latestGpsPingRepository: LatestGpsPingRepository
+
+  @Autowired
+  private lateinit var personSearchCache: PersonSearchCache
 
   @Autowired
   private lateinit var personSearchCacheRepository: PersonSearchCacheRepository
@@ -283,6 +292,39 @@ class PersonSearchTest : IntegrationTestBase() {
     stubQueryExecution("902", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
     assertThat(searchByCrn(crn).persons.single().personId).isEqualTo("123456")
     assertThat(personSearchCacheRepository.findById(crn).orElseThrow().personId).isEqualTo("123456")
+  }
+
+  @Test
+  fun `Filter failures suppress prefetch beyond the daily cutoff and allow direct retries`() {
+    val crn = "X654325"
+    val candidates = listOf(Person(personId = "1"))
+    personSearchCacheRepository.deleteById(crn)
+    try {
+      listOf(
+        PersonWrongEnforceableConditionException("curfew"),
+        PersonOutsideOrderPeriodException(),
+        PersonNoPositionsException(true),
+      ).forEach { failure ->
+        assertThatThrownBy {
+          personSearchCache.search(
+            crn,
+            filter = {
+              assertThat(it).isSameAs(candidates)
+              throw failure
+            },
+            lookup = { candidates },
+          )
+        }.isSameAs(failure)
+
+        val entry = personSearchCacheRepository.findById(crn).orElseThrow()
+        assertThat(entry.personId).isNull()
+        assertThat(entry.candidates).isEqualTo("[]")
+        assertThat(personSearchCacheRepository.hasConfirmedNoMatchOrFreshMatch(crn, entry.cachedAt.plusSeconds(1))).isTrue()
+        assertThat(personSearchCacheRepository.findCandidates(crn, Instant.EPOCH)).isNull()
+      }
+    } finally {
+      personSearchCacheRepository.deleteById(crn)
+    }
   }
 
   private fun stubMatchingCprPerson(crn: String) {
