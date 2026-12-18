@@ -6,6 +6,10 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import tools.jackson.databind.ObjectMapper
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNotFoundException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
@@ -67,14 +71,18 @@ class PersonSearchCache(
     var results: Int? = null
     try {
       val candidates = lookup()
-      if (candidates.isEmpty()) {
-        // An empty candidate list records a confirmed miss for prefetch only.
-        results = 0
-        if (lookupAt >= cutoff(Instant.now())) {
-          cached = write(crn, null, lookupAt, candidates)
+      val people = try {
+        filter(candidates)
+      } catch (exception: Exception) {
+        if (exception.isConfirmedNoMatch()) {
+          results = 0
+          if (lookupAt >= cutoff(Instant.now())) {
+            // Store only the prefetch marker. Foreground searches still retry Athena.
+            cached = write(crn, null, lookupAt, emptyList())
+          }
         }
+        throw exception
       }
-      val people = filter(candidates)
       val personId = people.persons.firstOrNull()?.personId
       if (personId != null && lookupAt >= cutoff(Instant.now())) {
         cached = write(crn, personId, lookupAt, candidates)
@@ -96,6 +104,11 @@ class PersonSearchCache(
       }
     }
   }
+
+  private fun Exception.isConfirmedNoMatch() = this is PersonNotFoundException ||
+    this is PersonWrongEnforceableConditionException ||
+    this is PersonOutsideOrderPeriodException ||
+    this is PersonNoPositionsException
 
   private fun shouldPrefetch(crn: String): Boolean = try {
     !repository.hasConfirmedNoMatchOrFreshMatch(crn, cutoff(Instant.now()))
