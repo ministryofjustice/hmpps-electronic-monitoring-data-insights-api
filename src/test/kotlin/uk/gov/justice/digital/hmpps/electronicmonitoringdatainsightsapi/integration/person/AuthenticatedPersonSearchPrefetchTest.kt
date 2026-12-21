@@ -36,7 +36,7 @@ class AuthenticatedPersonSearchPrefetchTest : IntegrationTestBase() {
     stubProbationSearch(crn)
     hmppsAuth.stubFor(get(urlEqualTo(accessPath)).willReturn(okJson("""{"crn":"$crn","userExcluded":false,"userRestricted":false}""")))
     hmppsAuth.stubFor(get(urlEqualTo(cprPath)).willReturn(okJson("""{"identifiers":{"crns":["$crn"],"prisonNumbers":["A1234BC"]}}""")))
-    stubQueryExecution("987", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
+    stubPersonSearch("987")
 
     val startedAt = Instant.now()
     webTestClient.get()
@@ -60,6 +60,6 @@ class AuthenticatedPersonSearchPrefetchTest : IntegrationTestBase() {
 
     hmppsAuth.verify(1, getRequestedFor(urlEqualTo(accessPath)))
     hmppsAuth.verify(1, getRequestedFor(urlEqualTo(cprPath)))
-    verifyAthenaStartQueryExecutionWithQuery("WITH matching_records AS", listOf(crn, "A1234BC"))
+    verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf(crn, "A1234BC"))
   }
 }

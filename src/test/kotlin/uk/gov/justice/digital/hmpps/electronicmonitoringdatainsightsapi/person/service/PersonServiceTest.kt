@@ -13,9 +13,14 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.c
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprApiClient
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprIdentifiers
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.client.cpr.CprPerson
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonSearchRequest
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonSearchType
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonMatchScoreEntity
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.EmPersonDetails
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PeopleQueryCriteria
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PositionData
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonMatchScoreRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonRepository
 import java.time.Instant
@@ -40,6 +45,40 @@ class PersonServiceTest {
   @BeforeEach
   fun setUpMatchScoreRepository() {
     every { personMatchScoreRepository.findFirstByCrnAndPersonIdOrderByCreatedAtDesc(any(), any()) } returns null
+  }
+
+  @Test
+  fun `searchPeople should use the single candidate query`() {
+    val criteria = PeopleQueryCriteria(nomisId = "A1234BC")
+    val now = Instant.now()
+    val person = Person(
+      personId = "41593",
+      enforceableCondition = "location_monitoring",
+      orderStartDate = now.minusSeconds(3600),
+      orderEndDate = now.plusSeconds(3600),
+      positionData = PositionData(true, now),
+    )
+    every { personRepository.findTopMatchingPerson(criteria) } returns person
+
+    assertThat(personService.searchPeople(criteria)).isEqualTo(PagedPeople(listOf(person), null))
+    verify(exactly = 0) { personRepository.searchPeople(any(), any()) }
+  }
+
+  @Test
+  fun `searchPeopleByPersonalDetails should still fetch all identifier matches`() {
+    val cprPerson = nonExactCprPerson()
+    val criteria = PeopleQueryCriteria(deliusId = "X123456", person = cprPerson)
+    val first = Person(personId = "1")
+    val second = Person(personId = "2")
+    every { cprApiClient.getPersonByCrn("X123456") } returns cprPerson
+    every { personRepository.searchPeople(criteria, null) } returns PagedPeople(listOf(first), "next-page")
+    every { personRepository.searchPeople(criteria, "next-page") } returns PagedPeople(listOf(second), null)
+
+    val result = personService.searchPeopleByPersonalDetails(PersonSearchRequest(crn = "X123456"))
+
+    assertThat(result.searchType).isEqualTo(PersonSearchType.IDENTIFIER)
+    assertThat(result.athenaPeople).containsExactly(first, second)
+    verify(exactly = 0) { personRepository.findTopMatchingPerson(any()) }
   }
 
   @Test
