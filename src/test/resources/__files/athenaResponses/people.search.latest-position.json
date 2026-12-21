@@ -1,0 +1,30 @@
+{
+  "ResultSet": {
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "Name": "latest_position_gps_date",
+          "Label": "latest_position_gps_date",
+          "Type": "timestamp"
+        }
+      ]
+    },
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "latest_position_gps_date"
+          }
+        ]
+      },
+      {
+        "Data": [
+          {
+            "VarCharValue": "2026-10-27 12:00:00.000000"
+          }
+        ]
+      }
+    ]
+  },
+  "UpdateCount": 0
+}

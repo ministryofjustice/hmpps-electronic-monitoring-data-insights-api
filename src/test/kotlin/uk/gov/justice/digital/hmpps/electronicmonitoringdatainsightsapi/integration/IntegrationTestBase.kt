@@ -84,6 +84,33 @@ abstract class IntegrationTestBase {
     awsMockServer.stubAthenaGetQueryResults(queryResponseFile)
   }
 
+  protected fun stubPersonSearch(queryExecutionId: String) {
+    stubQueryExecution(queryExecutionId, 1, "SUCCEEDED", "athenaResponses/people.search.caseload.json")
+    val gpsExecutionId = "$queryExecutionId-gps"
+    awsMockServer.stubFor(
+      post(urlPathEqualTo("/"))
+        .withHeader("X-Amz-Target", equalTo("AmazonAthena.StartQueryExecution"))
+        .withRequestBody(matchingJsonPath("QueryString", containing("SELECT MAX(position_gps_date)")))
+        .atPriority(1)
+        .willReturn(
+          aResponse()
+            .withHeader("Content-Type", "application/json")
+            .withBody("""{"QueryExecutionId":"$gpsExecutionId"}"""),
+        ),
+    )
+    awsMockServer.stubFor(
+      post(urlPathEqualTo("/"))
+        .withHeader("X-Amz-Target", equalTo("AmazonAthena.GetQueryResults"))
+        .withRequestBody(matchingJsonPath("QueryExecutionId", equalTo(gpsExecutionId)))
+        .atPriority(1)
+        .willReturn(
+          aResponse()
+            .withHeader("Content-Type", "application/json")
+            .withBodyFile("athenaResponses/people.search.latest-position.json"),
+        ),
+    )
+  }
+
   protected fun stubFailedQueryExecution(
     queryExecutionId: String,
   ) {
