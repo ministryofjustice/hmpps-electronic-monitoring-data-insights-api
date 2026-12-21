@@ -221,7 +221,7 @@ class PersonSearchTest : IntegrationTestBase() {
     assertThat(response.persons.single().personId).isEqualTo("123456")
     assertThat(searchByCrn("X654321")).isEqualTo(response)
     verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf("X654321"))
-    verifyAthenaStartQueryExecutionCount(2)
+    verifyAthenaStartQueryExecutionWithQuery("SELECT MAX(position_gps_date)", listOf("123456"))
   }
 
   private fun givenServiceStatus(vararg statuses: ServiceStatus) {
