@@ -1,7 +1,7 @@
 plugins {
   val kotlinVersion = "2.5.0"
-  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.4"
-  id("io.gatling.gradle") version "3.16.1"
+  id("uk.gov.justice.hmpps.gradle-spring-boot") version "11.1.5"
+  id("io.gatling.gradle") version "3.17.0"
   kotlin("plugin.spring") version kotlinVersion
   kotlin("plugin.serialization") version kotlinVersion
   kotlin("plugin.jpa") version kotlinVersion
@@ -62,7 +62,7 @@ dependencies {
   testImplementation("org.springframework.boot:spring-boot-webmvc-test")
   testImplementation("org.springframework.boot:spring-boot-starter-webclient-test")
   testImplementation("uk.gov.justice.service.hmpps:hmpps-kotlin-spring-boot-starter-test:3.1.0")
-  testImplementation("org.wiremock:wiremock-standalone:3.13.2")
+  testImplementation("org.wiremock:wiremock-standalone:3.13.3")
   testImplementation("com.ninja-squad:springmockk:5.0.1")
   testImplementation("io.swagger.parser.v3:swagger-parser:2.1.49") {
     exclude(group = "io.swagger.core.v3")
