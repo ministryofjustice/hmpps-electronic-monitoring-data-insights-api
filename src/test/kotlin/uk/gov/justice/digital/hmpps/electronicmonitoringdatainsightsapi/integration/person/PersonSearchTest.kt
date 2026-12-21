@@ -4,6 +4,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.okJson
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,7 +18,10 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.integrat
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.location.repository.LatestGpsPingRepository
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.ExistsInEMDI
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.api.PersonResponse
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.Person
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.repository.PersonSearchCacheRepository
+import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.service.PersonSearchCache
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatus
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.model.ServiceStatusResponse
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.servicestatus.service.ServiceStatusCacheConfig
@@ -26,6 +30,10 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timeline
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 @TestPropertySource(properties = ["person-match-alert.score-reject-threshold=30", "person-search-cache.enabled=true"])
 class PersonSearchTest : IntegrationTestBase() {
@@ -35,6 +43,9 @@ class PersonSearchTest : IntegrationTestBase() {
 
   @Autowired
   private lateinit var latestGpsPingRepository: LatestGpsPingRepository
+
+  @Autowired
+  private lateinit var personSearchCache: PersonSearchCache
 
   @Autowired
   private lateinit var personSearchCacheRepository: PersonSearchCacheRepository
@@ -283,6 +294,41 @@ class PersonSearchTest : IntegrationTestBase() {
     stubQueryExecution("902", 1, "SUCCEEDED", "athenaResponses/people.search.success.json")
     assertThat(searchByCrn(crn).persons.single().personId).isEqualTo("123456")
     assertThat(personSearchCacheRepository.findById(crn).orElseThrow().personId).isEqualTo("123456")
+  }
+
+  @Test
+  fun `A direct search waits for the background transaction and reuses its result`() {
+    val crn = "X654326"
+    val candidates = listOf(Person(personId = "123456"))
+    val lookupStarted = CountDownLatch(1)
+    val finishLookup = CountDownLatch(1)
+    val foregroundStarted = CountDownLatch(1)
+    personSearchCacheRepository.deleteById(crn)
+
+    personSearchCache.prefetch(crn) {
+      personSearchCache.search(crn, filter = { PagedPeople(persons = it, nextToken = null) }) {
+        lookupStarted.countDown()
+        check(finishLookup.await(10, TimeUnit.SECONDS))
+        candidates
+      }
+    }
+
+    try {
+      assertThat(lookupStarted.await(5, TimeUnit.SECONDS)).isTrue()
+      val foreground = CompletableFuture.supplyAsync {
+        foregroundStarted.countDown()
+        personSearchCache.search(crn, filter = { PagedPeople(persons = it, nextToken = null) }) {
+          error("The foreground search should reuse the result from prefetch")
+        }
+      }
+      assertThat(foregroundStarted.await(5, TimeUnit.SECONDS)).isTrue()
+      assertThatThrownBy { foreground.get(500, TimeUnit.MILLISECONDS) }.isInstanceOf(TimeoutException::class.java)
+
+      finishLookup.countDown()
+      assertThat(foreground.get(5, TimeUnit.SECONDS).persons).isEqualTo(candidates)
+    } finally {
+      finishLookup.countDown()
+    }
   }
 
   private fun stubMatchingCprPerson(crn: String) {

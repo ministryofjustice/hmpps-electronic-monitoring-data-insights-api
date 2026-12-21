@@ -5,6 +5,7 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.service.CurrentUserService
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PagedPeople
@@ -23,6 +24,7 @@ private val log = KotlinLogging.logger {}
 @Service
 class PersonSearchCache(
   private val repository: PersonSearchCacheRepository,
+  private val transaction: TransactionTemplate,
   private val worker: PersonSearchCacheWorker,
   private val mapper: ObjectMapper,
   private val timelineEventsService: TimelineEventsService,
@@ -43,7 +45,9 @@ class PersonSearchCache(
 
     try {
       worker.populate {
-        if (shouldPrefetch(crn)) search()
+        withSearchLock(crn) {
+          if (shouldPrefetch(crn)) search()
+        }
       }.whenComplete { _, exception ->
         pending.remove(crn)
         if (exception != null) {
@@ -56,9 +60,36 @@ class PersonSearchCache(
     }
   }
 
+  private fun <T> withSearchLock(crn: String, action: () -> T): T {
+    while (true) {
+      val result: Result<T>? = transaction.execute {
+        if (!repository.tryLockSearch(crn)) return@execute null
+
+        // Commit cache markers even when the search reports a domain error.
+        runCatching(action)
+      }
+      if (result != null) return result.getOrThrow()
+
+      // Release the connection between attempts so waiting requests cannot exhaust the pool.
+      try {
+        Thread.sleep(250)
+      } catch (exception: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw exception
+      }
+    }
+  }
+
   fun search(crn: String, filter: (List<Person>) -> PagedPeople, lookup: () -> List<Person>): PagedPeople {
     if (!enabled) return filter(lookup())
 
+    val now = Instant.now()
+    read(crn, cutoff(now))?.let { return filter(it) }
+
+    return withSearchLock(crn) { searchAfterLock(crn, filter, lookup) }
+  }
+
+  private fun searchAfterLock(crn: String, filter: (List<Person>) -> PagedPeople, lookup: () -> List<Person>): PagedPeople {
     val lookupAt = Instant.now()
     read(crn, cutoff(lookupAt))?.let { return filter(it) }
 

@@ -9,8 +9,16 @@ import org.springframework.transaction.annotation.Transactional
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonSearchCacheEntity
 import java.time.Instant
 
+private const val PERSON_SEARCH_LOCK_KEY = 1273  // because this is the jira ticket number \\_O_//
+
 @Repository
 interface PersonSearchCacheRepository : JpaRepository<PersonSearchCacheEntity, String> {
+  @Query(
+    value = "SELECT pg_try_advisory_xact_lock($PERSON_SEARCH_LOCK_KEY, hashtext(:crn))",
+    nativeQuery = true,
+  )
+  fun tryLockSearch(@Param("crn") crn: String): Boolean
+
   @Query("SELECT c.candidates FROM PersonSearchCacheEntity c WHERE c.crn = :crn AND c.cachedAt >= :cutoff AND c.personId IS NOT NULL")
   fun findCandidates(@Param("crn") crn: String, @Param("cutoff") cutoff: Instant): String?
 
