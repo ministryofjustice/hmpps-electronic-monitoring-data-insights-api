@@ -20,6 +20,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.timeline
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 
@@ -39,6 +40,10 @@ class PersonSearchCache(
   private val resetTime = LocalTime.of(resetHour, 0)
   private val zone = ZoneId.of("Europe/London")
   private val pending = ConcurrentHashMap.newKeySet<String>()
+  private val activeLeases = ConcurrentHashMap<UUID, String>()
+  private val currentLease = ThreadLocal<SearchLease>()
+
+  private data class SearchLease(val crn: String, val owner: UUID)
 
   fun clear(crn: String) {
     repository.invalidate(crn, Instant.now())
@@ -49,7 +54,7 @@ class PersonSearchCache(
 
     try {
       worker.populate {
-        withSearchLock(crn) {
+        withSearchLease(crn) {
           if (shouldPrefetch(crn)) search()
         }
       }.whenComplete { _, exception ->
@@ -64,22 +69,53 @@ class PersonSearchCache(
     }
   }
 
-  private fun <T> withSearchLock(crn: String, action: () -> T): T {
+  private fun <T : Any> withSearchLease(crn: String, allowUncachedFallback: Boolean = false, action: () -> T): T? {
+    // The prefetch callback calls search on the same worker and already owns the lease.
+    val previousLease = currentLease.get()
+    if (previousLease?.crn == crn) return action()
+
+    val lease = SearchLease(crn, UUID.randomUUID())
     while (true) {
-      val result: Result<T>? = transaction.execute {
-        if (!repository.tryLockSearch(crn)) return@execute null
+      val acquired = try {
+        repository.tryAcquireLease(crn, lease.owner) > 0
+      } catch (exception: Exception) {
+        if (!allowUncachedFallback) throw exception
 
-        // Commit cache markers even when the search reports a domain error.
-        runCatching(action)
+        log.warn(exception) { "Could not acquire person search lease for CRN $crn. Searching without the cache." }
+        return null
       }
-      if (result != null) return result.getOrThrow()
+      if (acquired) break
 
-      // Release the connection between attempts so waiting requests cannot exhaust the pool.
       try {
         Thread.sleep(250)
       } catch (exception: InterruptedException) {
         Thread.currentThread().interrupt()
         throw exception
+      }
+    }
+
+    activeLeases[lease.owner] = crn
+    currentLease.set(lease)
+    try {
+      return action()
+    } finally {
+      if (previousLease == null) currentLease.remove() else currentLease.set(previousLease)
+      activeLeases.remove(lease.owner)
+      try {
+        repository.releaseLease(crn, lease.owner)
+      } catch (exception: Exception) {
+        log.warn(exception) { "Could not release person search lease for CRN $crn" }
+      }
+    }
+  }
+
+  @Scheduled(fixedDelay = 5000, scheduler = "personSearchLeaseScheduler")
+  fun renewActiveLeases() {
+    activeLeases.forEach { (owner, crn) ->
+      try {
+        if (repository.renewLease(crn, owner) == 0) activeLeases.remove(owner)
+      } catch (exception: Exception) {
+        log.warn(exception) { "Could not renew person search lease for CRN $crn" }
       }
     }
   }
@@ -90,10 +126,11 @@ class PersonSearchCache(
     val now = Instant.now()
     read(crn, cutoff(now))?.let { return filter(it) }
 
-    return withSearchLock(crn) { searchAfterLock(crn, filter, lookup) }
+    return withSearchLease(crn, allowUncachedFallback = true) { searchWithLease(crn, filter, lookup) }
+      ?: filter(lookup())
   }
 
-  private fun searchAfterLock(crn: String, filter: (List<Person>) -> PagedPeople, lookup: () -> List<Person>): PagedPeople {
+  private fun searchWithLease(crn: String, filter: (List<Person>) -> PagedPeople, lookup: () -> List<Person>): PagedPeople {
     val lookupAt = Instant.now()
     read(crn, cutoff(lookupAt))?.let { return filter(it) }
 
@@ -157,7 +194,16 @@ class PersonSearchCache(
   }
 
   private fun write(crn: String, personId: String?, lookupAt: Instant, candidates: List<Person>): Boolean = try {
-    repository.upsert(crn, personId, lookupAt, mapper.writeValueAsString(candidates)) > 0
+    val lease = checkNotNull(currentLease.get())
+    val json = mapper.writeValueAsString(candidates)
+    transaction.execute {
+      // Renewing locks the lease row until the cache write commits and fences out expired owners.
+      if (repository.renewLease(crn, lease.owner) == 0) return@execute false
+
+      val cached = repository.upsert(crn, personId, lookupAt, json) > 0
+      repository.releaseLease(crn, lease.owner)
+      cached
+    } == true
   } catch (exception: Exception) {
     log.warn(exception) { "Could not write person search cache for CRN $crn" }
     false
@@ -166,7 +212,10 @@ class PersonSearchCache(
   @Scheduled(cron = "0 0 \${person-search-cache.reset-hour:7} * * *", zone = "Europe/London")
   @SchedulerLock(name = "removeExpiredPersonSearchCacheEntries")
   fun removeExpiredEntries() {
-    if (enabled) repository.deleteExpired(cutoff(Instant.now()))
+    if (enabled) {
+      repository.deleteExpired(cutoff(Instant.now()))
+      repository.deleteExpiredLeases()
+    }
   }
 
   private fun cutoff(now: Instant): Instant {

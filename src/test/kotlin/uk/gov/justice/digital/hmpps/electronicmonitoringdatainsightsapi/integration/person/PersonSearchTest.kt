@@ -13,6 +13,7 @@ import org.springframework.cache.CacheManager
 import org.springframework.cache.interceptor.SimpleKey
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.expectBody
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonNoPositionsException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonOutsideOrderPeriodException
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.common.exception.PersonWrongEnforceableConditionException
@@ -300,7 +301,7 @@ class PersonSearchTest : IntegrationTestBase() {
   }
 
   @Test
-  fun `A direct search waits for the background transaction and reuses its result`() {
+  fun `A direct search waits for the background lease and reuses its result`() {
     val crn = "X654326"
     val candidates = listOf(Person(personId = "123456"))
     val lookupStarted = CountDownLatch(1)
@@ -310,6 +311,7 @@ class PersonSearchTest : IntegrationTestBase() {
 
     personSearchCache.prefetch(crn) {
       personSearchCache.search(crn, filter = { PagedPeople(persons = it, nextToken = null) }) {
+        assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
         lookupStarted.countDown()
         check(finishLookup.await(10, TimeUnit.SECONDS))
         candidates

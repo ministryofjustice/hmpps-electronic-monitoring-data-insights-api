@@ -8,16 +8,45 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.entity.PersonSearchCacheEntity
 import java.time.Instant
-
-private const val PERSON_SEARCH_LOCK_KEY = 1273 // because this is the jira ticket number \\_O_//
+import java.util.UUID
 
 @Repository
 interface PersonSearchCacheRepository : JpaRepository<PersonSearchCacheEntity, String> {
+  @Transactional
+  @Modifying
   @Query(
-    value = "SELECT pg_try_advisory_xact_lock($PERSON_SEARCH_LOCK_KEY, hashtext(:crn))",
+    value = """
+      INSERT INTO person_search_lease (crn, owner, expires_at)
+      VALUES (:crn, :owner, clock_timestamp() + INTERVAL '30 seconds')
+      ON CONFLICT (crn) DO UPDATE
+      SET owner = EXCLUDED.owner, expires_at = clock_timestamp() + INTERVAL '30 seconds'
+      WHERE person_search_lease.expires_at <= clock_timestamp()
+    """,
     nativeQuery = true,
   )
-  fun tryLockSearch(@Param("crn") crn: String): Boolean
+  fun tryAcquireLease(@Param("crn") crn: String, @Param("owner") owner: UUID): Int
+
+  @Transactional
+  @Modifying
+  @Query(
+    value = """
+      UPDATE person_search_lease
+      SET expires_at = clock_timestamp() + INTERVAL '30 seconds'
+      WHERE crn = :crn AND owner = :owner AND expires_at > clock_timestamp()
+    """,
+    nativeQuery = true,
+  )
+  fun renewLease(@Param("crn") crn: String, @Param("owner") owner: UUID): Int
+
+  @Transactional
+  @Modifying
+  @Query(value = "DELETE FROM person_search_lease WHERE crn = :crn AND owner = :owner", nativeQuery = true)
+  fun releaseLease(@Param("crn") crn: String, @Param("owner") owner: UUID)
+
+  @Transactional
+  @Modifying
+  @Query(value = "DELETE FROM person_search_lease WHERE expires_at <= clock_timestamp()", nativeQuery = true)
+  fun deleteExpiredLeases()
 
   @Query("SELECT c.candidates FROM PersonSearchCacheEntity c WHERE c.crn = :crn AND c.cachedAt >= :cutoff AND c.personId IS NOT NULL")
   fun findCandidates(@Param("crn") crn: String, @Param("cutoff") cutoff: Instant): String?
