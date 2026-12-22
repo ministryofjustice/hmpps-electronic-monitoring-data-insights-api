@@ -20,6 +20,7 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.model.PersonalDetailsSearchCriteria
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.String
 import kotlin.collections.emptyList
 
@@ -301,71 +302,155 @@ class AthenaPersonRepositoryTest {
   }
 
   @Test
-  fun `findTopMatchingPerson should fetch GPS data only for the selected person`() {
+  fun `findTopMatchingPeople should batch GPS data for distinct people and retain all caseload records`() {
     val caseloadSql = slot<String>()
     val gpsSql = slot<String>()
     val params = slot<List<String>>()
     val row = personalDetailsRow(null) + listOf(datum("2026-12-18 00:00:00.000000"), datum("true"))
+    val duplicate = row.toMutableList().apply { this[13] = datum("ORDER2") }
+    val newerPerson = row.toMutableList().apply {
+      this[0] = datum("41594")
+      this[20] = datum("false")
+    }
+    val olderPerson = row.toMutableList().apply { this[0] = datum("41595") }
     every {
       runner.run<Person>(and(capture(caseloadSql), match { it.contains(".caseload") }), eq(properties.athena.mdssDatabase), eq(true), any(), capture(params))
     } answers {
       val mapper = arg<(List<Datum>) -> Person>(3)
-      listOf(mapper(row))
+      listOf(row, duplicate, newerPerson, olderPerson).map(mapper)
     }
     every {
-      runner.run<Instant?>(and(capture(gpsSql), match { it.contains(".position") }), eq(properties.athena.mdssDatabase), eq(true), any(), eq(listOf("41593")))
+      runner.run<Pair<String, Instant?>>(
+        and(capture(gpsSql), match { it.contains(".position") }),
+        eq(properties.athena.mdssDatabase),
+        eq(true),
+        any(),
+        eq(listOf("41593", "41594", "41595")),
+      )
     } answers {
-      val mapper = arg<(List<Datum>) -> Instant?>(3)
-      listOf(mapper(listOf(datum("2026-12-18 12:34:56.123456"))))
+      val mapper = arg<(List<Datum>) -> Pair<String, Instant?>>(3)
+      listOf(
+        mapper(listOf(datum("41593"), datum("2026-12-18 12:34:56.123456"))),
+        mapper(listOf(datum("41594"), datum("2026-12-19 12:34:56.123456"))),
+        mapper(listOf(datum("41595"), datum("2026-12-17 12:34:56.123456"))),
+      )
     }
 
-    val person = repository.findTopMatchingPerson(
+    val people = repository.findTopMatchingPeople(
       PeopleQueryCriteria(nomisId = "A1234BC", pncId = "2025/0566500Q", deliusId = "X123456", orderIds = listOf("MON10206877")),
     )
 
     assertThat(caseloadSql.captured)
       .contains("FROM allied_mdss_test.caseload c")
-      .contains("c.grouped_date DESC")
+      .contains("WHERE c.grouped_date = (SELECT max(grouped_date) FROM matching_records)")
       .contains("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END")
       .contains("c.is_monitored DESC NULLS LAST")
-      .contains("LIMIT 1")
-      .doesNotContain("allied_mdss_test.position")
+      .doesNotContain("LIMIT 1", "allied_mdss_test.position")
     assertThat(params.captured).containsExactly(
       "A1234BC", "2025/0566500Q", "20250566500Q", "25/0566500Q",
       "250566500Q", "2025/566500Q", "25/566500Q", "X123456", "MON10206877",
     )
     assertThat(gpsSql.captured)
-      .contains("SELECT MAX(position_gps_date) AS latest_position_gps_date")
+      .contains("SELECT person_id, MAX(position_gps_date) AS latest_position_gps_date")
       .contains("FROM allied_mdss_test.position")
-      .contains("WHERE person_id = CAST(? AS BIGINT)")
-    assertThat(person?.personId).isEqualTo("41593")
-    assertThat(person?.isMonitored).isTrue()
-    assertThat(person?.positionData?.hasPositionData).isTrue()
-    assertThat(person?.positionData?.latestPositionGpsDate).isEqualTo(Instant.parse("2026-12-18T12:34:56.123456Z"))
+      .contains("WHERE person_id IN (CAST(? AS BIGINT), CAST(? AS BIGINT), CAST(? AS BIGINT))")
+      .contains("AND position_gps_date >= TIMESTAMP")
+      .contains("GROUP BY person_id")
+    assertThat(people.map { it.personId }).containsExactly("41594", "41593", "41593", "41595")
+    assertThat(people.map { it.positionData?.latestPositionGpsDate }).containsExactly(
+      Instant.parse("2026-12-19T12:34:56.123456Z"),
+      Instant.parse("2026-12-18T12:34:56.123456Z"),
+      Instant.parse("2026-12-18T12:34:56.123456Z"),
+      Instant.parse("2026-12-17T12:34:56.123456Z"),
+    )
+    assertThat(people[1].orderId).isEqualTo("ORDER1")
+    assertThat(people[2].orderId).isEqualTo("ORDER2")
+    assertThat(people.last().positionData?.hasPositionData).isTrue()
+    verify(exactly = 1) {
+      runner.run<Pair<String, Instant?>>(match { it.contains(".position") }, any(), any(), any(), any())
+    }
   }
 
   @Test
-  fun `findTopMatchingPerson should not query positions when there is no match`() {
+  fun `findTopMatchingPeople should query historical GPS dates only for candidates without a recent ping`() {
+    val recentSql = slot<String>()
+    val historicalSql = slot<String>()
+    val criteria = PeopleQueryCriteria(nomisId = "A1234BC")
+    val people = listOf("41593", "41594", "41594", "41595", "41596").map { Person(personId = it) }
+    val configuredRepository = AthenaPersonRepository(runner, properties.copy(athena = properties.athena.copy(personSearchGpsLookbackDays = 3)))
+    val earliestCutoff = LocalDate.now(ZoneOffset.UTC).minusDays(3)
+    every {
+      runner.run<Person>(match { it.contains(".caseload") }, any(), any(), any(), any())
+    } returns people
+    every {
+      runner.run<Pair<String, Instant?>>(
+        and(capture(recentSql), match { it.contains("position_gps_date >= TIMESTAMP") }),
+        any(),
+        any(),
+        any(),
+        eq(listOf("41593", "41594", "41595", "41596")),
+      )
+    } returns listOf("41593" to Instant.parse("2026-12-21T12:00:00Z"), "41595" to null)
+    every {
+      runner.run<Pair<String, Instant?>>(
+        and(capture(historicalSql), match { it.contains("position_gps_date < TIMESTAMP") }),
+        any(),
+        any(),
+        any(),
+        eq(listOf("41594", "41595", "41596")),
+      )
+    } returns listOf(
+      "41594" to Instant.parse("2026-11-01T12:00:00Z"),
+      "41595" to Instant.parse("2026-10-01T12:00:00Z"),
+    )
+
+    val result = configuredRepository.findTopMatchingPeople(criteria)
+
+    val latestCutoff = LocalDate.now(ZoneOffset.UTC).minusDays(3)
+    val cutoff = Regex("TIMESTAMP '([^']+)'").find(recentSql.captured)!!.groupValues[1]
+    assertThat(cutoff).isIn("$earliestCutoff 00:00:00", "$latestCutoff 00:00:00")
+    assertThat(historicalSql.captured).contains("position_gps_date < TIMESTAMP '$cutoff'")
+    assertThat(result.map { it.personId }).containsExactly("41593", "41594", "41594", "41595", "41596")
+    assertThat(result.map { it.positionData?.latestPositionGpsDate }).containsExactly(
+      Instant.parse("2026-12-21T12:00:00Z"),
+      Instant.parse("2026-11-01T12:00:00Z"),
+      Instant.parse("2026-11-01T12:00:00Z"),
+      Instant.parse("2026-10-01T12:00:00Z"),
+      null,
+    )
+    assertThat(result.last().positionData?.hasPositionData).isFalse()
+    verify(exactly = 2) {
+      runner.run<Pair<String, Instant?>>(match { it.contains(".position") }, any(), any(), any(), any())
+    }
+  }
+
+  @Test
+  fun `findTopMatchingPeople should not query positions when there is no match`() {
     every { runner.run<Person>(any(), any(), any(), any(), any()) } returns emptyList()
 
-    assertThat(repository.findTopMatchingPerson(PeopleQueryCriteria(nomisId = "A1234BC"))).isNull()
-    verify(exactly = 0) { runner.run<Instant?>(match { it.contains("FROM allied_mdss_test.position") }, any(), any(), any(), any()) }
+    assertThat(repository.findTopMatchingPeople(PeopleQueryCriteria(nomisId = "A1234BC"))).isEmpty()
+    verify(exactly = 0) {
+      runner.run<Pair<String, Instant?>>(match { it.contains("FROM allied_mdss_test.position") }, any(), any(), any(), any())
+    }
   }
 
   @Test
-  fun `findTopMatchingPerson should return no position data when the GPS date is null`() {
+  fun `findTopMatchingPeople should return no position data when the GPS date is null`() {
     every { runner.run<Person>(match { it.contains(".caseload") }, any(), any(), any(), any()) } returns listOf(Person(personId = "41593"))
     every {
-      runner.run<Instant?>(match { it.contains(".position") }, any(), any(), any(), eq(listOf("41593")))
+      runner.run<Pair<String, Instant?>>(match { it.contains(".position") }, any(), any(), any(), eq(listOf("41593")))
     } answers {
-      val mapper = arg<(List<Datum>) -> Instant?>(3)
-      listOf(mapper(listOf(datum(null))))
+      val mapper = arg<(List<Datum>) -> Pair<String, Instant?>>(3)
+      listOf(mapper(listOf(datum("41593"), datum(null))))
     }
 
-    val person = repository.findTopMatchingPerson(PeopleQueryCriteria(nomisId = "A1234BC"))
+    val person = repository.findTopMatchingPeople(PeopleQueryCriteria(nomisId = "A1234BC")).single()
 
-    assertThat(person?.positionData?.hasPositionData).isFalse()
-    assertThat(person?.positionData?.latestPositionGpsDate).isNull()
+    assertThat(person.positionData?.hasPositionData).isFalse()
+    assertThat(person.positionData?.latestPositionGpsDate).isNull()
+    verify(exactly = 2) {
+      runner.run<Pair<String, Instant?>>(match { it.contains(".position") }, any(), any(), any(), eq(listOf("41593")))
+    }
   }
 
   @Test

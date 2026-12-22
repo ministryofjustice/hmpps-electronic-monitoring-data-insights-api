@@ -52,40 +52,63 @@ class AthenaPersonRepository(
     return PagedPeople(persons = result.items, nextToken = result.nextToken)
   }
 
-  override fun findTopMatchingPerson(personsQueryCriteria: PeopleQueryCriteria): Person? {
-    val built = buildTopMatchingPersonSql(personsQueryCriteria)
-    val person = runner.run(
+  override fun findTopMatchingPeople(personsQueryCriteria: PeopleQueryCriteria): List<Person> {
+    val built = buildTopMatchingPeopleSql(personsQueryCriteria)
+    val people = runner.run(
       sql = built.sql,
       database = properties.athena.mdssDatabase,
       skipHeaderRow = true,
       mapper = ::mapRow,
       params = built.params,
-    ).firstOrNull() ?: return null
+    )
+    if (people.isEmpty()) return emptyList()
 
-    val latestPositionGpsDate = runner.run(
+    val personIds = people.map { requireNotNull(it.personId) }.distinct()
+    val cutoff = LocalDate.now(ZoneOffset.UTC).minusDays(properties.athena.personSearchGpsLookbackDays.toLong())
+    val recentPositions = findLatestGpsDates(personIds, cutoff, recent = true)
+    val missingPersonIds = personIds.filter { recentPositions[it] == null }
+    val latestPositions = if (missingPersonIds.isEmpty()) {
+      recentPositions
+    } else {
+      recentPositions + findLatestGpsDates(missingPersonIds, cutoff, recent = false)
+    }
+
+    // Keep every caseload record until the service has applied the eligibility filters.
+    return people.map { person ->
+      val latestPositionGpsDate = latestPositions[requireNotNull(person.personId)]
+      person.copy(
+        positionData = PositionData(
+          hasPositionData = latestPositionGpsDate != null,
+          latestPositionGpsDate = latestPositionGpsDate,
+        ),
+      )
+    }.sortedByDescending { it.positionData?.latestPositionGpsDate }
+  }
+
+  private fun findLatestGpsDates(personIds: List<String>, cutoff: LocalDate, recent: Boolean): Map<String, Instant?> {
+    val placeholders = personIds.joinToString(", ") { "CAST(? AS BIGINT)" }
+    val dateOperator = if (recent) ">=" else "<"
+    return runner.run(
       sql = """
-        SELECT MAX(position_gps_date) AS latest_position_gps_date
+        SELECT person_id, MAX(position_gps_date) AS latest_position_gps_date
         FROM ${properties.athena.mdssDatabase}.position
-        WHERE person_id = CAST(? AS BIGINT)
+        WHERE person_id IN ($placeholders)
+          AND position_gps_date $dateOperator TIMESTAMP '$cutoff 00:00:00'
+        GROUP BY person_id
       """.trimIndent(),
       database = properties.athena.mdssDatabase,
       skipHeaderRow = true,
       mapper = { cols ->
-        cols.firstOrNull()?.varCharValue()?.trim()?.takeIf(String::isNotEmpty)
+        val personId = requireNotNull(cols.firstOrNull()?.varCharValue())
+        val latestPositionGpsDate = cols.getOrNull(1)?.varCharValue()?.trim()?.takeIf(String::isNotEmpty)
           ?.let { LocalDateTime.parse(it, DateTimeConstants.ATHENA_TIMESTAMP).toInstant(ZoneOffset.UTC) }
+        personId to latestPositionGpsDate
       },
-      params = listOf(requireNotNull(person.personId)),
-    ).firstOrNull()
-
-    return person.copy(
-      positionData = PositionData(
-        hasPositionData = latestPositionGpsDate != null,
-        latestPositionGpsDate = latestPositionGpsDate,
-      ),
-    )
+      params = personIds,
+    ).toMap()
   }
 
-  private fun buildTopMatchingPersonSql(personsQueryCriteria: PeopleQueryCriteria): SqlAndParams {
+  private fun buildTopMatchingPeopleSql(personsQueryCriteria: PeopleQueryCriteria): SqlAndParams {
     val builder = WhereBuilder()
     builder.addAnyEq(
       *identifierCriteria(personsQueryCriteria).toTypedArray(),
@@ -94,6 +117,12 @@ class AthenaPersonRepository(
     )
 
     val sql = """
+    WITH matching_records AS (
+      SELECT c.*
+      FROM ${properties.athena.mdssDatabase}.caseload c
+      ${builder.where}
+      AND c.mdss_person_id IS NOT NULL
+    )
     SELECT
       c.mdss_person_id AS person_id,
       c.unique_device_wearer_id AS consumer_id,
@@ -116,15 +145,11 @@ class AthenaPersonRepository(
       c.order_end_date AS order_end_date,
       c.grouped_date AS grouped_date,
       c.is_monitored AS is_monitored
-    FROM ${properties.athena.mdssDatabase}.caseload c
-    ${builder.where}
-      AND c.mdss_person_id IS NOT NULL
-      AND c.grouped_date IS NOT NULL
+    FROM matching_records c
+    WHERE c.grouped_date = (SELECT max(grouped_date) FROM matching_records)
     ORDER BY
-      c.grouped_date DESC,
       CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END,
       c.is_monitored DESC NULLS LAST
-    LIMIT 1
     """.trimIndent()
 
     return SqlAndParams(sql, builder.params)
