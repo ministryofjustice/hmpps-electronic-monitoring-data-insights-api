@@ -137,12 +137,11 @@ class PersonSearchTest : IntegrationTestBase() {
   }
 
   @Test
-  fun `Search people retrieves historical positions for candidates without a recent ping`() {
+  fun `Search people only returns recent candidates when at least one has a recent ping`() {
     stubPersonSearch(
       "123",
       "athenaResponses/people.search.multiple.caseload.json",
       "athenaResponses/people.search.multiple.recent-position.json",
-      "athenaResponses/people.search.latest-position.json",
     )
 
     val response = webTestClient.get()
@@ -154,23 +153,38 @@ class PersonSearchTest : IntegrationTestBase() {
       .returnResult()
       .responseBody!!
 
-    assertThat(response.persons.map { it.personId }).containsExactly("123457", "123456")
+    assertThat(response.persons.map { it.personId }).containsExactly("123457")
     assertThat(response.persons.map { it.positionData?.latestPositionGpsDate }).containsExactly(
       Instant.parse("2026-10-28T12:00:00Z"),
-      Instant.parse("2026-10-27T12:00:00Z"),
     )
     verifyAthenaStartQueryExecutionWithQuery(
       "position_gps_date >= TIMESTAMP",
       listOf("123456", "123457"),
     )
-    verifyAthenaStartQueryExecutionWithQuery(
-      "WHERE person_id IN (CAST(? AS BIGINT))",
-      listOf("123456"),
+    verifyAthenaStartQueryExecutionWithQuery("SELECT person_id, MAX(position_gps_date)", emptyList())
+  }
+
+  @Test
+  fun `Search people retrieves and caches historical positions when no candidate has a recent ping`() {
+    val crn = "X654326"
+    personSearchCacheRepository.deleteById(crn)
+    stubProbationSearch(crn)
+    stubMatchingCprPerson(crn)
+    stubPersonSearch(
+      "123",
+      gpsResponseFile = "athenaResponses/people.search.latest-position.empty.json",
+      historicalGpsResponseFile = "athenaResponses/people.search.latest-position.json",
     )
-    verifyAthenaStartQueryExecutionWithQuery(
-      "position_gps_date < TIMESTAMP",
-      listOf("123456"),
-    )
+
+    val response = searchByCrn(crn)
+
+    val latestGpsDate = Instant.parse("2026-10-27T12:00:00Z")
+    assertThat(response.persons.single().personId).isEqualTo("123456")
+    assertThat(response.persons.single().positionData?.latestPositionGpsDate).isEqualTo(latestGpsDate)
+    assertThat(latestGpsPingRepository.findGpsDate(crn)).isEqualTo(latestGpsDate)
+    assertThat(searchByCrn(crn)).isEqualTo(response)
+    verifyAthenaStartQueryExecutionWithQuery("position_gps_date >= TIMESTAMP", listOf("123456"))
+    verifyAthenaStartQueryExecutionWithQuery("position_gps_date < TIMESTAMP", listOf("123456"))
   }
 
   @Test

@@ -1,0 +1,31 @@
+{
+  "ResultSet": {
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "Name": "person_id",
+          "Label": "person_id",
+          "Type": "bigint"
+        },
+        {
+          "Name": "latest_position_gps_date",
+          "Label": "latest_position_gps_date",
+          "Type": "timestamp"
+        }
+      ]
+    },
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "person_id"
+          },
+          {
+            "VarCharValue": "latest_position_gps_date"
+          }
+        ]
+      }
+    ]
+  },
+  "UpdateCount": 0
+}

@@ -372,7 +372,45 @@ class AthenaPersonRepositoryTest {
   }
 
   @Test
-  fun `findTopMatchingPeople should query historical GPS dates only for candidates without a recent ping`() {
+  fun `findTopMatchingPeople should skip historical GPS search when any candidate has a recent ping`() {
+    val recentSql = slot<String>()
+    val criteria = PeopleQueryCriteria(nomisId = "A1234BC")
+    val people = listOf("41593", "41594", "41594", "41595", "41596").map { Person(personId = it) }
+    val configuredRepository = AthenaPersonRepository(runner, properties.copy(athena = properties.athena.copy(personSearchGpsLookbackDays = 3)))
+    val earliestCutoff = LocalDate.now(ZoneOffset.UTC).minusDays(3)
+    every {
+      runner.run<Person>(match { it.contains(".caseload") }, any(), any(), any(), any())
+    } returns people
+    every {
+      runner.run<Pair<String, Instant?>>(
+        and(capture(recentSql), match { it.contains("position_gps_date >= TIMESTAMP") }),
+        any(),
+        any(),
+        any(),
+        eq(listOf("41593", "41594", "41595", "41596")),
+      )
+    } returns listOf("41593" to Instant.parse("2026-12-21T12:00:00Z"), "41595" to null)
+    val result = configuredRepository.findTopMatchingPeople(criteria)
+
+    val latestCutoff = LocalDate.now(ZoneOffset.UTC).minusDays(3)
+    val cutoff = Regex("TIMESTAMP '([^']+)'").find(recentSql.captured)!!.groupValues[1]
+    assertThat(cutoff).isIn("$earliestCutoff 00:00:00", "$latestCutoff 00:00:00")
+    assertThat(result.map { it.personId }).containsExactly("41593", "41594", "41594", "41595", "41596")
+    assertThat(result.map { it.positionData?.latestPositionGpsDate }).containsExactly(
+      Instant.parse("2026-12-21T12:00:00Z"),
+      null,
+      null,
+      null,
+      null,
+    )
+    assertThat(result.last().positionData?.hasPositionData).isFalse()
+    verify(exactly = 1) {
+      runner.run<Pair<String, Instant?>>(match { it.contains(".position") }, any(), any(), any(), any())
+    }
+  }
+
+  @Test
+  fun `findTopMatchingPeople should query historical GPS dates for all distinct candidates when none has a recent ping`() {
     val recentSql = slot<String>()
     val historicalSql = slot<String>()
     val criteria = PeopleQueryCriteria(nomisId = "A1234BC")
@@ -390,14 +428,14 @@ class AthenaPersonRepositoryTest {
         any(),
         eq(listOf("41593", "41594", "41595", "41596")),
       )
-    } returns listOf("41593" to Instant.parse("2026-12-21T12:00:00Z"), "41595" to null)
+    } returns listOf("41595" to null)
     every {
       runner.run<Pair<String, Instant?>>(
         and(capture(historicalSql), match { it.contains("position_gps_date < TIMESTAMP") }),
         any(),
         any(),
         any(),
-        eq(listOf("41594", "41595", "41596")),
+        eq(listOf("41593", "41594", "41595", "41596")),
       )
     } returns listOf(
       "41594" to Instant.parse("2026-11-01T12:00:00Z"),
@@ -410,12 +448,12 @@ class AthenaPersonRepositoryTest {
     val cutoff = Regex("TIMESTAMP '([^']+)'").find(recentSql.captured)!!.groupValues[1]
     assertThat(cutoff).isIn("$earliestCutoff 00:00:00", "$latestCutoff 00:00:00")
     assertThat(historicalSql.captured).contains("position_gps_date < TIMESTAMP '$cutoff'")
-    assertThat(result.map { it.personId }).containsExactly("41593", "41594", "41594", "41595", "41596")
+    assertThat(result.map { it.personId }).containsExactly("41594", "41594", "41595", "41593", "41596")
     assertThat(result.map { it.positionData?.latestPositionGpsDate }).containsExactly(
-      Instant.parse("2026-12-21T12:00:00Z"),
       Instant.parse("2026-11-01T12:00:00Z"),
       Instant.parse("2026-11-01T12:00:00Z"),
       Instant.parse("2026-10-01T12:00:00Z"),
+      null,
       null,
     )
     assertThat(result.last().positionData?.hasPositionData).isFalse()
