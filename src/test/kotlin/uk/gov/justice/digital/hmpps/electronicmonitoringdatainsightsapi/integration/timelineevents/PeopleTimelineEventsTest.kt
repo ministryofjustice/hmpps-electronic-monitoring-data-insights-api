@@ -52,7 +52,12 @@ class PeopleTimelineEventsTest : IntegrationTestBase() {
 
   @Test
   fun `people search persists a timeline event for unmatched crn`() {
-    stubPersonSearch("123")
+    stubQueryExecution(
+      "123",
+      1,
+      "SUCCEEDED",
+      "athenaResponses/people.search.success.json",
+    )
 
     val response = webTestClient.get()
       .uri("/people?nomisId=A1234BC")

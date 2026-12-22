@@ -49,14 +49,12 @@ class PersonService(
 
   fun searchPeople(personsQueryCriteria: PeopleQueryCriteria, nextToken: String? = null): PagedPeople {
     val crn = personsQueryCriteria.cacheableCrn()?.takeIf { nextToken == null }
-    if (crn == null) return filterSearchResults(findTopMatchingPerson(personsQueryCriteria))
+    if (crn == null) return filterSearchResults(latestRecords(fetchAllPeople(personsQueryCriteria, nextToken)))
 
     return personSearchCache.search(crn, ::filterSearchResults) {
-      findTopMatchingPerson(personsQueryCriteria)
+      latestRecords(fetchAllPeople(personsQueryCriteria, nextToken))
     }
   }
-
-  private fun findTopMatchingPerson(criteria: PeopleQueryCriteria): List<Person> = listOfNotNull(personRepository.findTopMatchingPerson(criteria))
 
   // Explicit identifier overrides must retain their own search semantics.
   private fun PeopleQueryCriteria.cacheableCrn(): String? {
@@ -96,7 +94,7 @@ class PersonService(
       throw PersonNoPositionsException(isMonitored)
     }
 
-    return PagedPeople(persons = positionPeople.take(1), nextToken = null)
+    return PagedPeople(persons = positionPeople, nextToken = null)
   }
 
   private fun fetchAllPeople(criteria: PeopleQueryCriteria, nextToken: String?): List<Person> {

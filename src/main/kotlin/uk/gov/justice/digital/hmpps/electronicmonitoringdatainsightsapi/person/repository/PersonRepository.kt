@@ -8,7 +8,6 @@ import uk.gov.justice.digital.hmpps.electronicmonitoringdatainsightsapi.person.m
 
 interface PersonRepository {
   fun searchPeople(personsQueryCriteria: PeopleQueryCriteria, nextToken: String?): PagedPeople
-  fun findTopMatchingPerson(personsQueryCriteria: PeopleQueryCriteria): Person?
   fun findByPersonById(personId: String): Person?
   fun findByPersonalDetails(criteria: PersonalDetailsSearchCriteria): List<Person>
   fun findEmPersonDetails(personId: String): EmPersonDetails?
