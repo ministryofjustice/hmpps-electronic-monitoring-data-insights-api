@@ -66,11 +66,10 @@ class AthenaPersonRepository(
     val personIds = people.map { requireNotNull(it.personId) }.distinct()
     val cutoff = LocalDate.now(ZoneOffset.UTC).minusDays(properties.athena.personSearchGpsLookbackDays.toLong())
     val recentPositions = findLatestGpsDates(personIds, cutoff, recent = true)
-    val missingPersonIds = personIds.filter { recentPositions[it] == null }
-    val latestPositions = if (missingPersonIds.isEmpty()) {
+    val latestPositions = if (recentPositions.values.any { it != null }) {
       recentPositions
     } else {
-      recentPositions + findLatestGpsDates(missingPersonIds, cutoff, recent = false)
+      findLatestGpsDates(personIds, cutoff, recent = false)
     }
 
     // Keep every caseload record until the service has applied the eligibility filters.
