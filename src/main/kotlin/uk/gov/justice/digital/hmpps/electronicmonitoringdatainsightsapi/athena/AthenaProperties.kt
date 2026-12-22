@@ -12,9 +12,5 @@ data class AthenaProperties(
   val role: String? = null,
   val personSearchGpsLookbackDays: Int = 7,
 ) {
-  init {
-    require(personSearchGpsLookbackDays > 0) { "personSearchGpsLookbackDays must be positive" }
-  }
-
   override fun toString(): String = "defaultDatabase=$defaultDatabase, mdssDatabase=$mdssDatabase, fmsDatabase=$fmsDatabase, outputLocation=$outputLocation, workgroup=$workgroup, rowLimit=$rowLimit, pollIntervalMs=$pollIntervalMs, timeoutMs=$timeoutMs, role=$role, personSearchGpsLookbackDays=$personSearchGpsLookbackDays"
 }
