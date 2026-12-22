@@ -48,7 +48,7 @@ class PersonServiceTest {
   }
 
   @Test
-  fun `searchPeople should use the single candidate query`() {
+  fun `searchPeople should retain all eligible candidates in GPS date order`() {
     val criteria = PeopleQueryCriteria(nomisId = "A1234BC")
     val now = Instant.now()
     val person = Person(
@@ -58,9 +58,12 @@ class PersonServiceTest {
       orderEndDate = now.plusSeconds(3600),
       positionData = PositionData(true, now),
     )
-    every { personRepository.findTopMatchingPerson(criteria) } returns person
+    val olderPerson = person.copy(personId = "41594", positionData = PositionData(true, now.minusSeconds(60)))
+    val wrongCondition = person.copy(enforceableCondition = "curfew")
+    val noPositions = person.copy(personId = "41595", positionData = PositionData(false, null))
+    every { personRepository.findTopMatchingPeople(criteria) } returns listOf(wrongCondition, person, olderPerson, noPositions)
 
-    assertThat(personService.searchPeople(criteria)).isEqualTo(PagedPeople(listOf(person), null))
+    assertThat(personService.searchPeople(criteria)).isEqualTo(PagedPeople(listOf(person, olderPerson), null))
     verify(exactly = 0) { personRepository.searchPeople(any(), any()) }
   }
 
@@ -78,7 +81,7 @@ class PersonServiceTest {
 
     assertThat(result.searchType).isEqualTo(PersonSearchType.IDENTIFIER)
     assertThat(result.athenaPeople).containsExactly(first, second)
-    verify(exactly = 0) { personRepository.findTopMatchingPerson(any()) }
+    verify(exactly = 0) { personRepository.findTopMatchingPeople(any()) }
   }
 
   @Test

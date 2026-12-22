@@ -93,9 +93,7 @@ class PersonSearchTest : IntegrationTestBase() {
     assertThat(person.orderId).isEqualTo("ORDER123")
     assertThat(person.isMonitored).isTrue()
     assertThat(person.positionData?.latestPositionGpsDate).isEqualTo(Instant.parse("2026-10-27T12:00:00Z"))
-    verifyAthenaStartQueryExecutionWithQuery("SELECT MAX(position_gps_date)", listOf("123456"))
-    verifyAthenaStartQueryExecutionCount(2)
-
+    verifyAthenaStartQueryExecutionWithQuery("SELECT person_id, MAX(position_gps_date)", listOf("123456"))
     verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf("A1234BC", "X234567"))
     webTestClient.get()
       .uri("/people/123456/locations/latest?crn=X234567")
@@ -105,6 +103,74 @@ class PersonSearchTest : IntegrationTestBase() {
       .expectBody()
       .jsonPath("$.latestPositionGpsDate").isEqualTo("2026-10-27T12:00:00Z")
     verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf("A1234BC", "X234567"))
+  }
+
+  @Test
+  fun `Search people returns all eligible distinct people ordered by latest GPS date`() {
+    stubPersonSearch(
+      "123",
+      "athenaResponses/people.search.multiple.caseload.json",
+      "athenaResponses/people.search.multiple.latest-position.json",
+    )
+
+    val response = webTestClient.get()
+      .uri("/people?nomisId=A1234BC")
+      .headers(setAuthorisation())
+      .exchange()
+      .expectStatus().isOk
+      .expectBody<PersonResponse>()
+      .returnResult()
+      .responseBody!!
+
+    assertThat(response.persons.map { it.personId }).containsExactly("123457", "123456")
+    assertThat(response.persons.map { it.orderId }).containsExactly("ORDER125", "ORDER124")
+    assertThat(response.persons.map { it.positionData?.latestPositionGpsDate }).containsExactly(
+      Instant.parse("2026-10-28T12:00:00Z"),
+      Instant.parse("2026-10-27T12:00:00Z"),
+    )
+    assertThat(response.nextToken).isNull()
+    verifyAthenaStartQueryExecutionWithQuery("WHERE c.grouped_date = (SELECT max(grouped_date) FROM matching_records)", listOf("A1234BC"))
+    verifyAthenaStartQueryExecutionWithQuery(
+      "WHERE person_id IN (CAST(? AS BIGINT), CAST(? AS BIGINT))",
+      listOf("123456", "123457"),
+    )
+  }
+
+  @Test
+  fun `Search people retrieves historical positions for candidates without a recent ping`() {
+    stubPersonSearch(
+      "123",
+      "athenaResponses/people.search.multiple.caseload.json",
+      "athenaResponses/people.search.multiple.recent-position.json",
+      "athenaResponses/people.search.latest-position.json",
+    )
+
+    val response = webTestClient.get()
+      .uri("/people?nomisId=A1234BC")
+      .headers(setAuthorisation())
+      .exchange()
+      .expectStatus().isOk
+      .expectBody<PersonResponse>()
+      .returnResult()
+      .responseBody!!
+
+    assertThat(response.persons.map { it.personId }).containsExactly("123457", "123456")
+    assertThat(response.persons.map { it.positionData?.latestPositionGpsDate }).containsExactly(
+      Instant.parse("2026-10-28T12:00:00Z"),
+      Instant.parse("2026-10-27T12:00:00Z"),
+    )
+    verifyAthenaStartQueryExecutionWithQuery(
+      "position_gps_date >= TIMESTAMP",
+      listOf("123456", "123457"),
+    )
+    verifyAthenaStartQueryExecutionWithQuery(
+      "WHERE person_id IN (CAST(? AS BIGINT))",
+      listOf("123456"),
+    )
+    verifyAthenaStartQueryExecutionWithQuery(
+      "position_gps_date < TIMESTAMP",
+      listOf("123456"),
+    )
   }
 
   @Test
@@ -139,7 +205,8 @@ class PersonSearchTest : IntegrationTestBase() {
         assertThat(it).contains("LOW_MATCH_SCORE")
       }
 
-    verifyAthenaStartQueryExecutionCount(2)
+    verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf("A1234BC", crn))
+    verifyAthenaStartQueryExecutionWithQuery("SELECT person_id, MAX(position_gps_date)", listOf("123456"))
     val event = timelineEventsRepository.findAll()
       .single { it.crn == crn && it.userName == username && it.eventType == EventType.SEARCH_PERSON_BY_ID }
     assertThat(event.results).isEqualTo(0)
@@ -221,7 +288,7 @@ class PersonSearchTest : IntegrationTestBase() {
     assertThat(response.persons.single().personId).isEqualTo("123456")
     assertThat(searchByCrn("X654321")).isEqualTo(response)
     verifyAthenaStartQueryExecutionWithQuery("CASE WHEN c.is_monitored = TRUE THEN 0 ELSE 1 END", listOf("X654321"))
-    verifyAthenaStartQueryExecutionWithQuery("SELECT MAX(position_gps_date)", listOf("123456"))
+    verifyAthenaStartQueryExecutionWithQuery("SELECT person_id, MAX(position_gps_date)", listOf("123456"))
   }
 
   private fun givenServiceStatus(vararg statuses: ServiceStatus) {

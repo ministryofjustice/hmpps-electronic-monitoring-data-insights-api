@@ -84,13 +84,25 @@ abstract class IntegrationTestBase {
     awsMockServer.stubAthenaGetQueryResults(queryResponseFile)
   }
 
-  protected fun stubPersonSearch(queryExecutionId: String) {
-    stubQueryExecution(queryExecutionId, 1, "SUCCEEDED", "athenaResponses/people.search.caseload.json")
-    val gpsExecutionId = "$queryExecutionId-gps"
+  protected fun stubPersonSearch(
+    queryExecutionId: String,
+    caseloadResponseFile: String = "athenaResponses/people.search.caseload.json",
+    gpsResponseFile: String = "athenaResponses/people.search.latest-position.json",
+    historicalGpsResponseFile: String? = null,
+  ) {
+    stubQueryExecution(queryExecutionId, 1, "SUCCEEDED", caseloadResponseFile)
+    stubPersonGpsQuery("$queryExecutionId-gps", "position_gps_date >= TIMESTAMP", gpsResponseFile)
+    historicalGpsResponseFile?.let {
+      stubPersonGpsQuery("$queryExecutionId-historical-gps", "position_gps_date < TIMESTAMP", it)
+    }
+  }
+
+  private fun stubPersonGpsQuery(gpsExecutionId: String, datePredicate: String, gpsResponseFile: String) {
     awsMockServer.stubFor(
       post(urlPathEqualTo("/"))
         .withHeader("X-Amz-Target", equalTo("AmazonAthena.StartQueryExecution"))
-        .withRequestBody(matchingJsonPath("QueryString", containing("SELECT MAX(position_gps_date)")))
+        .withRequestBody(matchingJsonPath("QueryString", containing("SELECT person_id, MAX(position_gps_date)")))
+        .withRequestBody(matchingJsonPath("QueryString", containing(datePredicate)))
         .atPriority(1)
         .willReturn(
           aResponse()
@@ -106,7 +118,7 @@ abstract class IntegrationTestBase {
         .willReturn(
           aResponse()
             .withHeader("Content-Type", "application/json")
-            .withBodyFile("athenaResponses/people.search.latest-position.json"),
+            .withBodyFile(gpsResponseFile),
         ),
     )
   }

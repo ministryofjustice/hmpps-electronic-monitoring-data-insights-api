@@ -3,6 +3,11 @@
     "ResultSetMetadata": {
       "ColumnInfo": [
         {
+          "Name": "person_id",
+          "Label": "person_id",
+          "Type": "bigint"
+        },
+        {
           "Name": "latest_position_gps_date",
           "Label": "latest_position_gps_date",
           "Type": "timestamp"
@@ -13,12 +18,18 @@
       {
         "Data": [
           {
+            "VarCharValue": "person_id"
+          },
+          {
             "VarCharValue": "latest_position_gps_date"
           }
         ]
       },
       {
         "Data": [
+          {
+            "VarCharValue": "123456"
+          },
           {
             "VarCharValue": "2026-10-27 12:00:00.000000"
           }
