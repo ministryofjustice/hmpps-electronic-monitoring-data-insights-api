@@ -13,7 +13,7 @@ generic-service:
     PERSON_RECORD_API_URL: "https://hmpps-person-record.hmpps.service.justice.gov.uk"
     PROBATION_SEARCH_API_URL: "https://probation-offender-search.hmpps.service.justice.gov.uk"
     PROBATION_INTEGRATION_API_URL: "https://emdi-and-delius.hmpps.service.justice.gov.uk"
-    PERSON_SEARCH_CACHE_ENABLED: "false"
+    PERSON_SEARCH_CACHE_ENABLED: "true"
     ACCESS_CONTROL_API_URL: "https://probation-access-control.hmpps.service.justice.gov.uk"
     ACCESS_CONTROL_ENABLED: "true"
     UI_SERVICE_BASE_URL: "https://electronic-monitoring-data-insights-ui.hmpps.service.justice.gov.uk"
