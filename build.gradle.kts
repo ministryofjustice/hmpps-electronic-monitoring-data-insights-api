@@ -30,6 +30,7 @@ dependencies {
     }
   }
   implementation("io.github.microutils:kotlin-logging:$kotlinLoggingVersion")
+  implementation("com.github.ben-manes.caffeine:caffeine")
   implementation("org.apache.commons:commons-text:$commonsTextVersion")
   implementation("net.javacrumbs.shedlock:shedlock-spring:$shedlockVersion")
   implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:$shedlockVersion")

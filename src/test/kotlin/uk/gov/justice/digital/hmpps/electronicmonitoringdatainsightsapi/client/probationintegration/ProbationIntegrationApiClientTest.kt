@@ -11,6 +11,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.client.WebClient
+import java.time.Duration
 
 class ProbationIntegrationApiClientTest {
 
@@ -77,6 +78,54 @@ class ProbationIntegrationApiClientTest {
     assertThatThrownBy { client.getUserTeams("TEST_USER") }
       .isInstanceOf(ProbationIntegrationApiException::class.java)
       .hasMessage("Error getting teams for user TEST_USER")
+  }
+
+  private val teamsBody = """{"teams": [{"code": "T1", "description": "Team 1", "pdu": {"code": "P1", "description": "PDU 1"}, "region": {"code": "R1", "description": "Region 1"}}]}"""
+
+  private fun stubSuccess() = probationIntegrationApi.stubFor(
+    get(urlEqualTo("/user/TEST_USER/teams"))
+      .willReturn(aResponse().withHeader("Content-Type", "application/json").withBody(teamsBody)),
+  )
+
+  private fun stubFailure() = probationIntegrationApi.stubFor(
+    get(urlEqualTo("/user/TEST_USER/teams")).willReturn(aResponse().withStatus(500)),
+  )
+
+  private fun clientWithTtl(ttl: Duration) = ProbationIntegrationApiClient(
+    WebClient.builder().baseUrl(probationIntegrationApi.baseUrl()).build(),
+    ttl,
+  )
+
+  @Test
+  fun `getUserTeams should serve repeated calls from the cache`() {
+    stubSuccess()
+
+    val first = client.getUserTeams("TEST_USER")
+    val second = client.getUserTeams("TEST_USER")
+
+    assertThat(second).isEqualTo(first)
+    probationIntegrationApi.verify(1, getRequestedFor(urlEqualTo("/user/TEST_USER/teams")))
+  }
+
+  @Test
+  fun `getUserTeams should return the stale value when a refresh fails`() {
+    val expiringClient = clientWithTtl(Duration.ZERO)
+    stubSuccess()
+    val first = expiringClient.getUserTeams("TEST_USER")
+
+    probationIntegrationApi.resetMappings()
+    stubFailure()
+
+    assertThat(expiringClient.getUserTeams("TEST_USER")).isEqualTo(first)
+    probationIntegrationApi.verify(2, getRequestedFor(urlEqualTo("/user/TEST_USER/teams")))
+  }
+
+  @Test
+  fun `getUserTeams should propagate failures when there is no previous value`() {
+    stubFailure()
+
+    assertThatThrownBy { client.getUserTeams("TEST_USER") }
+      .isInstanceOf(ProbationIntegrationApiException::class.java)
   }
 
   @Test
